@@ -178,6 +178,7 @@ function runSetupEntryAnimation() {
     form.classList.remove('is-locked');
     aside.classList.add('is-revealed');
     $('#experimentName').focus({ preventScroll: true });
+    autoShowTermBubbleForPage('setup');
   };
 
   if (prefersReducedMotion) {
@@ -210,6 +211,7 @@ function navigate(page) {
     $('#setupForm').removeAttribute('aria-busy');
     $('#setupForm').classList.remove('is-locked');
   }
+  hideTermBubble();
   state.page = page;
   saveTabState();
   document.body.classList.toggle('home-view', page === 'home');
@@ -228,8 +230,14 @@ function navigate(page) {
   window.scrollTo({ top: 0, behavior: 'smooth' });
   if (page === 'setup') runSetupEntryAnimation();
   if (page === 'measurement' && state.session) updateMeasurementPage();
-  if (page === 'dashboard') renderDashboard();
-  if (page === 'analysis') renderAnalysisChart();
+  if (page === 'dashboard') {
+    renderDashboard();
+    window.setTimeout(() => autoShowTermBubbleForPage('dashboard'), 220);
+  }
+  if (page === 'analysis') {
+    renderAnalysisChart();
+    window.setTimeout(() => autoShowTermBubbleForPage('analysis'), 220);
+  }
 }
 function updateProgressStepper(page) {
   const steps = ['setup', 'measurement', 'dashboard'];
@@ -241,10 +249,11 @@ function updateProgressStepper(page) {
     item.classList.toggle('done', index < currentStep);
     item.setAttribute('aria-current', index === currentStep ? 'step' : 'false');
   });
-  $$('.stepper-line').forEach((line, index) => {
-    const fill = $('span', line);
-    if (fill) fill.style.width = index < currentStep ? '100%' : '0%';
-  });
+  const trackFill = $('#stepperProgressFill');
+  if (trackFill) {
+    const widths = ['25%', '62%', '100%'];
+    trackFill.style.width = widths[currentStep] || '25%';
+  }
 }
 $$('[data-page]').forEach(button => button.addEventListener('click', () => navigate(button.dataset.page)));
 $$('[data-go]').forEach(button => button.addEventListener('click', () => navigate(button.dataset.go)));
@@ -664,7 +673,6 @@ function clearUserPrediction(message, session = null) {
     : 'No active experiment is available for prediction.';
   $('#dashboardNotice').textContent = `Model belum dapat dihitung: ${message}`;
   $('#dismissNotice').parentElement.style.display = 'flex';
-  $('#dashboardDatasetPill').innerHTML = '<i></i> No active experiment';
   $('#chartMethod').disabled = true;
   $('#downloadChart').disabled = true;
   $('#dashK').textContent = '—';
@@ -721,7 +729,6 @@ function renderUserDashboard() {
     state.dashboardModel = model;
 
     $('#dashboardSubtitle').textContent = `${session.name} · ${rawMeasurements.length} raw, ${forecastMeasurements.length} observations used for this forecast.`;
-    $('#dashboardDatasetPill').innerHTML = '<i></i> User experiment · local data';
     $('#dashboardNotice').textContent = actualTarget
       ? `Forecast uses eligible observations strictly before the first actual target crossing at t = ${formatNumber(actualTarget.time,2)} min. Later observations remain visible but are excluded from this forecast fit.`
       : 'Prediction uses eligible observations recorded so far. It is an estimate, not general validation for all noodles or containers.';
@@ -1014,6 +1021,194 @@ function downloadCSV(filename, headers, rows) {
   const a=document.createElement('a'); a.href=url; a.download=filename; a.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+const TERM_EXPLANATIONS = {
+  nls: {
+    title: 'NLS',
+    formulaHtml: 'min<sub>k&gt;0</sub> Σ(T<sub>i</sub> − T&#770;(t<sub>i</sub>))²<br/>T&#770;(t<sub>i</sub>) = T<sub>a</sub> + (T<sub>0</sub> − T<sub>a</sub>)e<sup>−kt<sub>i</sub></sup>'
+  },
+  linear: {
+    title: 'Linear Regression',
+    formulaHtml: 'y<sub>i</sub> = ln((T<sub>i</sub> − T<sub>a</sub>) / (T<sub>0</sub> − T<sub>a</sub>))<br/>k = −Σ(t<sub>i</sub> · y<sub>i</sub>) / Σ(t<sub>i</sub>²)'
+  },
+  mae: {
+    title: 'MAE',
+    formulaHtml: 'MAE = (1 / n) Σ |T<sub>i</sub> − T&#770;<sub>i</sub>|'
+  },
+  rmse: {
+    title: 'RMSE',
+    formulaHtml: 'RMSE = √((1 / n) Σ (T<sub>i</sub> − T&#770;<sub>i</sub>)²)'
+  }
+};
+
+const termBubbleState = {
+  activeTerm: null,
+  activeAnchor: null,
+  dismissedPages: new Set()
+};
+
+function positionTermBubble(anchor) {
+  const bubble = $('#termBubble');
+  if (!bubble || bubble.hidden || !anchor) return;
+  const rect = anchor.getBoundingClientRect();
+  if (!rect.width && !rect.height) return;
+
+  // Use untransformed layout dimensions so entrance scale animation never skews placement
+  const bubbleW = bubble.offsetWidth;
+  const bubbleH = bubble.offsetHeight;
+  const margin = 12;
+  const vw = document.documentElement.clientWidth;
+  const docHeight = document.documentElement.scrollHeight;
+
+  // Exact bottom-left tail tip inside speech-bubble.png (1018x418 -> 3%, 98.8%)
+  const tailOffsetX = bubbleW * 0.03;
+  const tailOffsetY = bubbleH * 0.988;
+
+  const isMethodCard = anchor.classList && anchor.classList.contains('method-option');
+  const targetX = isMethodCard ? rect.right + window.scrollX + 2 : rect.right + window.scrollX + 2;
+  const targetY = isMethodCard ? rect.top + window.scrollY + 14 : rect.top + window.scrollY - 2;
+
+  let left = targetX - tailOffsetX;
+  let top = targetY - tailOffsetY;
+
+  // Keep cleanly inside the viewport horizontally
+  const minLeft = margin;
+  const maxLeft = Math.max(minLeft, vw - bubbleW - margin);
+  if (left > maxLeft) left = maxLeft;
+  if (left < minLeft) left = minLeft;
+
+  // Keep cleanly inside the document vertically (below header area when possible)
+  const headerBottom = $('.site-header')?.getBoundingClientRect().height || 0;
+  const minTop = Math.max(margin, headerBottom + 8);
+  const maxTop = Math.max(minTop, docHeight - bubbleH - margin);
+  if (top < minTop) {
+    top = rect.bottom + window.scrollY + 8;
+  }
+  if (top > maxTop) {
+    top = maxTop;
+  }
+
+  bubble.style.left = `${Math.round(left)}px`;
+  bubble.style.top = `${Math.round(top)}px`;
+}
+
+function hideTermBubble(markPageDismissed = false) {
+  const bubble = $('#termBubble');
+  if (!bubble) return;
+  bubble.hidden = true;
+  $$('.term-info-btn').forEach(btn => btn.setAttribute('aria-expanded', 'false'));
+  if (markPageDismissed && state.page) {
+    termBubbleState.dismissedPages.add(state.page);
+  }
+  termBubbleState.activeTerm = null;
+  termBubbleState.activeAnchor = null;
+}
+
+function showTermBubble(term, anchor) {
+  const bubble = $('#termBubble');
+  const entry = TERM_EXPLANATIONS[term];
+  if (!bubble || !entry || !anchor) return;
+
+  $$('.term-info-btn').forEach(btn => btn.setAttribute('aria-expanded', 'false'));
+  const triggerBtn = anchor.matches('.term-info-btn') ? anchor : anchor.querySelector('.term-info-btn');
+  if (triggerBtn) triggerBtn.setAttribute('aria-expanded', 'true');
+
+  $('#termBubbleTitle').textContent = entry.title;
+  $('#termBubbleText').innerHTML = entry.formulaHtml;
+  bubble.hidden = false;
+  bubble.style.animation = 'none';
+  void bubble.offsetWidth;
+  bubble.style.animation = '';
+
+  termBubbleState.activeTerm = term;
+  termBubbleState.activeAnchor = anchor;
+  positionTermBubble(anchor);
+  requestAnimationFrame(() => {
+    if (termBubbleState.activeAnchor === anchor && !bubble.hidden) {
+      positionTermBubble(anchor);
+    }
+  });
+}
+
+function autoShowTermBubbleForPage(page) {
+  if (state.page !== page || termBubbleState.dismissedPages.has(page)) return;
+  const pageEl = $(`#page-${page}`);
+  if (!pageEl || !pageEl.classList.contains('active')) return;
+
+  if (page === 'setup') {
+    const checked = $('input[name="method"]:checked', pageEl);
+    const value = checked?.value;
+    if (value === 'nls' || value === 'linear') {
+      const card = checked.closest('.method-option');
+      if (card) showTermBubble(value, card);
+    }
+    return;
+  }
+
+  if (page === 'dashboard') {
+    const maeBtn = $('.term-info-btn[data-term="mae"]', pageEl);
+    if (maeBtn) showTermBubble('mae', maeBtn);
+    return;
+  }
+
+  if (page === 'analysis') {
+    const linearBtn = $('.term-info-btn[data-term="linear"]', pageEl);
+    if (linearBtn) showTermBubble('linear', linearBtn);
+  }
+}
+
+$$('.term-info-btn').forEach(button => {
+  button.addEventListener('click', event => {
+    event.preventDefault();
+    event.stopPropagation();
+    const term = button.dataset.term;
+    const anchor = button.closest('.method-option') || button;
+    const isSame = termBubbleState.activeTerm === term && termBubbleState.activeAnchor === anchor && !$('#termBubble').hidden;
+    if (isSame) {
+      hideTermBubble(true);
+    } else {
+      showTermBubble(term, anchor);
+    }
+  });
+});
+
+$$('#page-setup input[name="method"]').forEach(radio => {
+  radio.addEventListener('change', () => {
+    if (state.page !== 'setup') return;
+    if (radio.value === 'nls' || radio.value === 'linear') {
+      const card = radio.closest('.method-option');
+      if (card) showTermBubble(radio.value, card);
+    } else {
+      hideTermBubble(false);
+    }
+  });
+});
+
+$('#termBubbleClose')?.addEventListener('click', event => {
+  event.stopPropagation();
+  hideTermBubble(true);
+});
+
+document.addEventListener('click', event => {
+  const bubble = $('#termBubble');
+  if (!bubble || bubble.hidden) return;
+  if (bubble.contains(event.target) || event.target.closest('.term-info-btn') || event.target.closest('#page-setup .method-option')) {
+    return;
+  }
+  hideTermBubble(true);
+});
+
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && $('#termBubble') && !$('#termBubble').hidden) {
+    hideTermBubble(true);
+  }
+});
+
+window.addEventListener('resize', () => {
+  if (termBubbleState.activeAnchor && !$('#termBubble').hidden) {
+    positionTermBubble(termBubbleState.activeAnchor);
+  }
+});
 
 $('#chartMethod').value = state.dashboardMethod;
 if (state.session) updateMeasurementPage();
