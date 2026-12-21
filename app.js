@@ -228,7 +228,12 @@ function navigate(page) {
   $('#pageCrumb').textContent = names[page] || page;
   $('#sidebar').classList.remove('open');
   window.scrollTo({ top: 0, behavior: 'smooth' });
-  if (page === 'setup') runSetupEntryAnimation();
+  if (page === 'setup') {
+    runSetupEntryAnimation();
+    window.setTimeout(() => {
+      if (state.page === 'setup') autoShowTermBubbleForPage('setup');
+    }, 1050);
+  }
   if (page === 'measurement' && state.session) updateMeasurementPage();
   if (page === 'dashboard') {
     renderDashboard();
@@ -1065,8 +1070,23 @@ function positionTermBubble(anchor) {
   const tailOffsetY = bubbleH * 0.988;
 
   const isMethodCard = anchor.classList && anchor.classList.contains('method-option');
-  const targetX = isMethodCard ? rect.right + window.scrollX + 2 : rect.right + window.scrollX + 2;
-  const targetY = isMethodCard ? rect.top + window.scrollY + 14 : rect.top + window.scrollY - 2;
+  const accuracyRow = anchor.closest && anchor.closest('.accuracy-row');
+  const errorMetric = anchor.closest && anchor.closest('.error-metric');
+  let targetX = rect.right + window.scrollX + 4;
+  let targetY = rect.top + window.scrollY - 2;
+
+  if (isMethodCard) {
+    targetX = rect.right + window.scrollX + 2;
+    targetY = rect.top + window.scrollY + 14;
+  } else if (accuracyRow) {
+    // Point cleanly at the right edge of the MAE/RMSE row so it never covers "Calibration error"
+    const rowRect = accuracyRow.getBoundingClientRect();
+    targetX = rowRect.right + window.scrollX + 4;
+    targetY = rowRect.top + window.scrollY + 10;
+  } else if (errorMetric) {
+    targetX = rect.right + window.scrollX + 6;
+    targetY = rect.top + window.scrollY + 4;
+  }
 
   let left = targetX - tailOffsetX;
   let top = targetY - tailOffsetY;
@@ -1076,6 +1096,14 @@ function positionTermBubble(anchor) {
   const maxLeft = Math.max(minLeft, vw - bubbleW - margin);
   if (left > maxLeft) left = maxLeft;
   if (left < minLeft) left = minLeft;
+
+  // If clamped left over a narrow card on Prediction, lift above the card heading so nothing is covered
+  if (accuracyRow && left < rect.right + window.scrollX - 10) {
+    const cardRect = accuracyRow.closest('.accuracy-card')?.getBoundingClientRect();
+    if (cardRect) {
+      top = cardRect.top + window.scrollY - bubbleH - 4;
+    }
+  }
 
   // Keep cleanly inside the document vertically (below header area when possible)
   const headerBottom = $('.site-header')?.getBoundingClientRect().height || 0;
@@ -1116,6 +1144,7 @@ function showTermBubble(term, anchor) {
   $('#termBubbleTitle').textContent = entry.title;
   $('#termBubbleText').innerHTML = entry.formulaHtml;
   bubble.hidden = false;
+  bubble.classList.toggle('is-compact', term === 'mae' || term === 'rmse');
   bubble.style.animation = 'none';
   void bubble.offsetWidth;
   bubble.style.animation = '';
@@ -1192,10 +1221,16 @@ $('#termBubbleClose')?.addEventListener('click', event => {
 document.addEventListener('click', event => {
   const bubble = $('#termBubble');
   if (!bubble || bubble.hidden) return;
-  if (bubble.contains(event.target) || event.target.closest('.term-info-btn') || event.target.closest('#page-setup .method-option')) {
+  if (
+    bubble.contains(event.target) ||
+    event.target.closest('.term-info-btn') ||
+    event.target.closest('#page-setup .method-option') ||
+    event.target.closest('#page-setup input') ||
+    event.target.closest('#page-setup label')
+  ) {
     return;
   }
-  hideTermBubble(true);
+  hideTermBubble(false);
 });
 
 document.addEventListener('keydown', event => {

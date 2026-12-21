@@ -1709,16 +1709,22 @@ body,
   justify-content: center;
   align-items: center;
   width: max-content;
-  min-width: 220px;
-  max-width: min(350px, calc(100vw - 24px));
-  min-height: 132px;
-  padding: 18px 28px 50px 26px;
+  min-width: 248px;
+  max-width: min(360px, calc(100vw - 24px));
+  min-height: 136px;
+  padding: 20px 34px 52px 32px;
   background: url('assets/chill-it/speech-bubble.png') center / 100% 100% no-repeat;
   color: #0c0151;
   font-family: 'DM Sans', sans-serif;
   filter: drop-shadow(0 8px 16px rgba(12, 1, 81, .14));
   transform-origin: 3% 98.8%;
   animation: term-bubble-pop .22s cubic-bezier(.22, 1, .36, 1) both;
+}
+
+.term-bubble.is-compact {
+  min-width: 195px;
+  min-height: 106px;
+  padding: 14px 24px 40px 22px;
 }
 
 .term-bubble[hidden] {
