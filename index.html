@@ -10,9 +10,9 @@
   <link href="https://fonts.googleapis.com/css2?family=Amatic+SC:wght@700&display=swap" rel="stylesheet" />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+JP:wght@900&family=Stick&display=swap" rel="stylesheet" />
   <link href="https://fonts.googleapis.com/css2?family=League+Gothic&family=Saira+Condensed:wght@400;500;600;700&family=Permanent+Marker&family=Caveat+Brush&family=Merienda:wght@500&family=Gaegu:wght@700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css?v=black-text-0c0151-1" />
   <link rel="stylesheet" href="home.css?v=responsive-hero-2" />
-  <link rel="stylesheet" href="setup.css?v=csv-import-help" />
+  <link rel="stylesheet" href="setup.css?v=term-bubble-formula-1" />
 </head>
 <body class="home-view">
   <div class="app-shell">
@@ -107,46 +107,46 @@
               </span>
               <div><strong>Setup</strong><small>Define conditions</small></div>
             </div>
-            <div class="stepper-line" aria-hidden="true"><span></span></div>
             <div class="stepper-item" data-step="measurement">
               <span class="step-icon" role="img" aria-label="Thermometer">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 14.8V5a3 3 0 0 0-6 0v9.8a5 5 0 1 0 6 0Z"/><path d="M11 7v9"/><path d="M11 19h.01"/></svg>
               </span>
               <div><strong>Measure</strong><small>Record temperature</small></div>
             </div>
-            <div class="stepper-line" aria-hidden="true"><span></span></div>
             <div class="stepper-item" data-step="dashboard">
               <span class="step-icon" role="img" aria-label="Magnifying glass">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
               </span>
               <div><strong>Predict</strong><small>View results</small></div>
             </div>
+            <div class="stepper-track" aria-hidden="true"><span id="stepperProgressFill"></span></div>
           </div>
-          <section class="csv-import-card" aria-labelledby="csvImportTitle">
-            <div class="csv-import-copy">
-              <span class="eyebrow">ALREADY HAVE MEASUREMENTS?</span>
-              <h2 id="csvImportTitle">Import from CSV</h2>
-              <details class="csv-requirements">
-                <summary><span aria-hidden="true">!</span> Required columns</summary>
-                <p><code>time_min</code>, <code>temperature_c</code>, <code>initial_temp_c</code>, <code>room_temp_c</code>, and <code>target_temp_c</code>. Optional <code>dataset_id</code> lets you choose between datasets in one file. Prediction exports import actual rows only.</p>
-              </details>
-            </div>
-            <div class="csv-import-actions">
-              <label class="button button-secondary csv-import-file-label" for="csvImportFile">Choose CSV file
-                <input id="csvImportFile" class="csv-import-file-input" type="file" accept=".csv,text/csv"/>
-              </label>
-              <div class="csv-import-picker" id="csvImportPicker" hidden>
-                <label for="csvDatasetSelect">Dataset in file</label>
-                <select id="csvDatasetSelect"></select>
-                <button class="button button-primary" id="importCsvDataset" type="button">Import dataset <span>→</span></button>
+          <div class="setup-workspace-grid">
+            <section class="csv-import-card" aria-labelledby="csvImportTitle">
+              <div class="csv-import-copy">
+                <span class="eyebrow">ALREADY HAVE MEASUREMENTS?</span>
+                <h2 id="csvImportTitle">Import from CSV</h2>
+                <details class="csv-requirements">
+                  <summary><span aria-hidden="true">!</span> Required columns</summary>
+                  <p><code>time_min</code>, <code>temperature_c</code>, <code>initial_temp_c</code>, <code>room_temp_c</code>, and <code>target_temp_c</code>. Optional <code>dataset_id</code> lets you choose between datasets in one file. Prediction exports import actual rows only.</p>
+                </details>
               </div>
-            </div>
-            <p class="csv-import-status" id="csvImportStatus" role="status" aria-live="polite"></p>
-          </section>
-          <div class="setup-layout">
+              <div class="csv-import-actions">
+                <label class="button button-secondary csv-import-file-label" for="csvImportFile">Choose CSV file
+                  <input id="csvImportFile" class="csv-import-file-input" type="file" accept=".csv,text/csv"/>
+                </label>
+                <div class="csv-import-picker" id="csvImportPicker" hidden>
+                  <label for="csvDatasetSelect">Dataset in file</label>
+                  <select id="csvDatasetSelect"></select>
+                  <button class="button button-primary" id="importCsvDataset" type="button">Import dataset <span>→</span></button>
+                </div>
+              </div>
+              <p class="csv-import-status" id="csvImportStatus" role="status" aria-live="polite"></p>
+            </section>
             <div class="receipt-grip">
+              <img class="setup-chopstick chopstick-back" src="assets/chill-it/chopstick.png" alt="" aria-hidden="true" />
               <div class="form-card receipt-card">
-                <div class="card-heading"><div><h2>CURRENT CONDITIONS</h2><p>Set the starting point for your noodle-cooling experiment.</p></div><span class="required-label">* REQUIRED</span></div>
+                <div class="card-heading"><div><h2>CURRENT CONDITIONS</h2><p>Enter the conditions you will use during measurement</p></div><span class="required-label">* REQUIRED</span></div>
                 <form id="setupForm">
                   <div class="field-group"><label for="experimentName">Food name <span>*</span></label><input id="experimentName" type="text" value="My noodle experiment" maxlength="60" required/><small>Give this session a name so it is easy to identify.</small></div>
                   <div class="field-grid">
@@ -155,9 +155,9 @@
                   </div>
                   <div class="field-group"><label for="targetTemp">Target temperature <span>*</span></label><div class="input-unit target-input"><input id="targetTemp" type="number" value="55" step="0.1" required/><span>°C</span></div><small>Choose a target between the initial and room temperatures.</small></div>
                   <div class="form-divider"></div>
-                  <div class="field-group"><div class="label-row"><label>Parameter estimation method</label><span class="optional-label">Choose one</span></div><div class="method-options">
-                    <label class="method-option"><input type="radio" name="method" value="nls" checked/><span class="radio-custom"></span><span class="method-text"><strong>Nonlinear Least Squares</strong><small>Fits the model directly to temperature measurements.</small></span><span class="recommended">RECOMMENDED</span></label>
-                    <label class="method-option"><input type="radio" name="method" value="linear"/><span class="radio-custom"></span><span class="method-text"><strong>Linear Regression</strong><small>Uses logarithmic transformation of Newton's model.</small></span></label>
+                  <div class="field-group"><div class="label-row"><label>Parameter estimation method <span>*</span></label><span class="optional-label">Choose one</span></div><div class="method-options">
+                    <label class="method-option"><input type="radio" name="method" value="nls" checked/><span class="radio-custom"></span><span class="method-text"><strong>Nonlinear Least Squares <button type="button" class="term-info-btn" data-term="nls" aria-label="Explain Nonlinear Least Squares" aria-expanded="false">?</button></strong><small>Fits the model directly to temperature measurements.</small></span><span class="recommended">RECOMMENDED</span></label>
+                    <label class="method-option"><input type="radio" name="method" value="linear"/><span class="radio-custom"></span><span class="method-text"><strong>Linear Regression <button type="button" class="term-info-btn" data-term="linear" aria-label="Explain Linear Regression" aria-expanded="false">?</button></strong><small>Uses logarithmic transformation of Newton's model.</small></span></label>
                     <label class="method-option"><input type="radio" name="method" value="compare"/><span class="radio-custom"></span><span class="method-text"><strong>Compare both methods</strong><small>Explore the difference between both estimates.</small></span></label>
                   </div></div>
                   <div class="receipt-footer"><p>ADD TEMPERATURE MEASUREMENTS IN THE NEXT STEP</p><div class="receipt-barcode" aria-hidden="true"></div></div>
@@ -165,6 +165,7 @@
                   <div class="form-error" id="setupError" role="alert"></div>
                 </form>
               </div>
+              <img class="setup-chopstick chopstick-front" src="assets/chill-it/chopstick.png" alt="" aria-hidden="true" />
             </div>
             <aside class="setup-aside" aria-label="Experiment notes and model">
               <div class="aside-card ambient-card recipe-card">
@@ -213,7 +214,7 @@
 
         <!-- DASHBOARD -->
         <section class="page" id="page-dashboard">
-          <div class="page-intro dashboard-intro"><div><div class="eyebrow">PREDICTION OVERVIEW</div><h1>Cooling at a glance.</h1><p id="dashboardSubtitle">Create an experiment and record measurements to see a prediction.</p></div><div class="dashboard-actions"><span class="dataset-pill" id="dashboardDatasetPill"><i></i> No active experiment</span><button class="button button-secondary small-button" data-go="analysis">Model analysis ↗</button></div></div>
+          <div class="page-intro dashboard-intro"><div><div class="eyebrow">PREDICTION OVERVIEW</div><h1>Cooling at a glance.</h1><p id="dashboardSubtitle">Create an experiment and record measurements to see a prediction.</p></div><div class="dashboard-actions"><button class="button button-secondary small-button" data-go="analysis">Model analysis ↗</button></div></div>
           <div class="notice-banner"><span class="notice-icon">i</span><p id="dashboardNotice">Predictions appear here after you record enough measurements in an experiment.</p><button class="notice-close" id="dismissNotice">×</button></div>
           <div class="metric-grid">
             <div class="metric-card"><div class="metric-label">COOLING CONSTANT <span class="metric-info">ⓘ</span></div><div class="metric-value" id="dashK">—</div><div class="metric-foot"><span class="metric-unit">min⁻¹</span><span class="metric-badge green-badge" id="dashMethod">—</span></div></div>
@@ -223,18 +224,18 @@
           </div>
           <div class="dashboard-grid">
             <div class="chart-card"><div class="chart-heading"><div><span class="eyebrow">TEMPERATURE OVER TIME</span><h2>Cooling curve</h2><p>Measured values compared with the selected model.</p></div><div class="chart-controls"><select id="chartMethod" aria-label="Pilih metode grafik"><option value="nls">NLS model</option><option value="linear">Linear model</option></select><button class="icon-button" id="downloadChart" title="Download chart data" aria-label="Download chart data"><svg class="download-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11" /><path d="M7.5 10.5L12 15l4.5-4.5" /><path d="M5 17v1.5a1.5 1.5 0 0 0 1.5 1.5h11a1.5 1.5 0 0 0 1.5-1.5V17" /></svg></button></div></div><div class="chart-legend"><span><i class="legend-dot actual-dot"></i> Actual measurement</span><span><i class="legend-line predicted-line"></i> Model prediction</span><span><i class="legend-line target-line"></i> Target temperature</span></div><div class="chart-area" id="dashboardChart"></div><div class="chart-axis-note"><span>TIME (MINUTES)</span><span>TEMPERATURE (°C)</span></div></div>
-            <div class="target-card"><div class="target-card-top"><span class="eyebrow">TARGET TRACKER</span><span class="target-icon">↘</span></div><h3>On the way to<br/><em id="targetHeading">—</em></h3><p>The model estimates when the cooling curve will reach your selected target.</p><div class="target-thermo"><div class="thermo-track"><div class="thermo-fill" id="thermoFill"></div></div><div class="thermo-labels"><span id="thermoCurrent">—</span><span id="thermoTarget">—</span></div></div><div class="target-detail"><span>Predicted target time</span><strong id="targetArrival">—</strong></div><div class="target-detail"><span>Actual observed time</span><strong id="actualTargetTime">Not observed</strong></div><div class="target-detail"><span>Prediction time error</span><strong id="predictionTimeError">—</strong></div><div class="target-detail"><span>Target status</span><strong class="status-text" id="targetStatus">Prediction unavailable</strong></div><button class="button button-light-dark" data-go="measurement">View measurements <span>→</span></button></div>
+            <div class="target-card"><div class="target-card-top"><span class="eyebrow">TARGET TRACKER</span></div><h3>On the way to<br/><em id="targetHeading">—</em></h3><p>The model estimates when the cooling curve will reach your selected target.</p><div class="target-thermo"><div class="thermo-track"><div class="thermo-fill" id="thermoFill"></div></div><div class="thermo-labels"><span id="thermoCurrent">—</span><span id="thermoTarget">—</span></div></div><div class="target-detail"><span>Predicted target time</span><strong id="targetArrival">—</strong></div><div class="target-detail"><span>Actual observed time</span><strong id="actualTargetTime">Not observed</strong></div><div class="target-detail"><span>Prediction time error</span><strong id="predictionTimeError">—</strong></div><div class="target-detail"><span>Target status</span><strong class="status-text" id="targetStatus">Prediction unavailable</strong></div><button class="button button-light-dark" data-go="measurement">View measurements <span>→</span></button></div>
           </div>
-          <div class="dashboard-bottom-grid"><div class="equation-card"><span class="eyebrow">MATHEMATICAL MODEL</span><h3>Newton's Law of Cooling</h3><div class="equation-display" id="dashboardEquation">Prediction unavailable</div><p>The model assumes a constant ambient temperature and a constant cooling parameter.</p></div><div class="accuracy-card"><div class="accuracy-heading"><div><span class="eyebrow">MODEL FIT</span><h3>Calibration error</h3></div><span class="fit-tag">IN-SAMPLE</span></div><div class="accuracy-row"><span>MAE</span><strong id="dashMAE">—</strong></div><div class="accuracy-row"><span>RMSE</span><strong id="dashRMSE">—</strong></div><p>Metrics are calculated from the experiment measurements used to fit the model.</p></div></div>
+          <div class="dashboard-bottom-grid"><div class="equation-card"><span class="eyebrow">MATHEMATICAL MODEL</span><h3>Newton's Law of Cooling</h3><div class="equation-display" id="dashboardEquation">Prediction unavailable</div><p>The model assumes a constant ambient temperature and a constant cooling parameter.</p></div><div class="accuracy-card"><div class="accuracy-heading"><div><span class="eyebrow">MODEL FIT</span><h3>Calibration error</h3></div></div><div class="accuracy-row"><span class="term-label">MAE <button type="button" class="term-info-btn" data-term="mae" aria-label="Explain MAE" aria-expanded="false">?</button></span><strong id="dashMAE">—</strong></div><div class="accuracy-row"><span class="term-label">RMSE <button type="button" class="term-info-btn" data-term="rmse" aria-label="Explain RMSE" aria-expanded="false">?</button></span><strong id="dashRMSE">—</strong></div><p>Metrics are calculated from the experiment measurements used to fit the model.</p></div></div>
           <div class="footer-note"><span>NOODLE COOLING PREDICTOR</span><span>Prediction dashboard</span></div>
         </section>
 
         <!-- ANALYSIS -->
         <section class="page" id="page-analysis">
-          <div class="page-intro"><div><div class="eyebrow">MODEL INSIGHTS</div><h1>Understand the fit.</h1><p id="analysisSubtitle">Create an experiment and record measurements to compare both methods.</p></div><div class="intro-icon">⌁</div></div>
+          <div class="page-intro"><div><div class="eyebrow">MODEL INSIGHTS</div><h1>Understand the fit.</h1><p id="analysisSubtitle">Create an experiment and record measurements to compare both methods.</p></div></div>
           <div class="notice-banner"><span class="notice-icon">i</span><p id="analysisNotice">Both methods estimate the same Newton cooling model. They differ in the objective used to fit the cooling constant.</p></div>
-          <div class="analysis-summary"><div class="analysis-method-card"><div class="method-card-top"><span class="method-chip blue-chip">METHOD 01</span><span class="method-type">LOG TRANSFORMATION</span></div><h2>Linear Regression</h2><p>Transforms the cooling equation into a linear relationship and estimates the slope through the origin.</p><div class="analysis-k"><span>Estimated k</span><strong><span id="analysisLinearK">—</span> <small>min⁻¹</small></strong></div></div><div class="analysis-method-card featured-method"><div class="method-card-top"><span class="method-chip orange-chip">METHOD 02</span><span class="recommended" id="analysisRecommended">ANALYSIS UNAVAILABLE</span></div><h2>Nonlinear Least Squares</h2><p>Directly minimizes the sum of squared temperature residuals in the original Celsius scale.</p><div class="analysis-k"><span>Estimated k</span><strong><span id="analysisNlsK">—</span> <small>min⁻¹</small></strong></div></div></div>
-          <div class="analysis-grid"><div class="analysis-chart-card"><div class="chart-heading"><div><span class="eyebrow">FIT COMPARISON</span><h2>How close are the curves?</h2><p>Observed measurements and both Newton model fits.</p></div></div><div class="chart-legend"><span><i class="legend-dot actual-dot"></i> Actual</span><span><i class="legend-line linear-line"></i> Linear</span><span><i class="legend-line predicted-line"></i> NLS</span></div><div class="chart-area tall-chart" id="analysisChart"></div></div><div class="error-card"><span class="eyebrow">ERROR METRICS</span><h2>Model fit</h2><p>Lower values indicate a closer fit to the same measurements.</p><div class="error-metric"><div><span>MAE</span><small>°C</small></div><div class="bar-compare"><div class="bar-row"><span>Linear</span><div class="bar-track"><i id="analysisLinearMaeBar" style="width:0%"></i></div><b id="analysisLinearMae">—</b></div><div class="bar-row"><span>NLS</span><div class="bar-track"><i class="bar-orange" id="analysisNlsMaeBar" style="width:0%"></i></div><b id="analysisNlsMae">—</b></div></div></div><div class="error-metric"><div><span>RMSE</span><small>°C</small></div><div class="bar-compare"><div class="bar-row"><span>Linear</span><div class="bar-track"><i id="analysisLinearRmseBar" style="width:0%"></i></div><b id="analysisLinearRmse">—</b></div><div class="bar-row"><span>NLS</span><div class="bar-track"><i class="bar-orange" id="analysisNlsRmseBar" style="width:0%"></i></div><b id="analysisNlsRmse">—</b></div></div></div><div class="fit-callout"><span>↗</span><p id="analysisFitCallout">Analysis is unavailable until valid experiment data is recorded.</p></div></div></div>
+          <div class="analysis-summary"><div class="analysis-method-card"><div class="method-card-top"><span class="method-chip blue-chip">METHOD 01</span><span class="method-type">LOG TRANSFORMATION</span></div><h2 class="term-label">Linear Regression <button type="button" class="term-info-btn" data-term="linear" aria-label="Explain Linear Regression" aria-expanded="false">?</button></h2><p>Transforms the cooling equation into a linear relationship and estimates the slope through the origin.</p><div class="analysis-k"><span>Estimated k</span><strong><span id="analysisLinearK">—</span> <small>min⁻¹</small></strong></div></div><div class="analysis-method-card featured-method"><div class="method-card-top"><span class="method-chip orange-chip">METHOD 02</span><span class="recommended" id="analysisRecommended">ANALYSIS UNAVAILABLE</span></div><h2 class="term-label">Nonlinear Least Squares <button type="button" class="term-info-btn" data-term="nls" aria-label="Explain Nonlinear Least Squares" aria-expanded="false">?</button></h2><p>Directly minimizes the sum of squared temperature residuals in the original Celsius scale.</p><div class="analysis-k"><span>Estimated k</span><strong><span id="analysisNlsK">—</span> <small>min⁻¹</small></strong></div></div></div>
+          <div class="analysis-grid"><div class="analysis-chart-card"><div class="chart-heading"><div><span class="eyebrow">FIT COMPARISON</span><h2>How close are the curves?</h2><p>Observed measurements and both Newton model fits.</p></div></div><div class="chart-legend"><span><i class="legend-dot actual-dot"></i> Actual</span><span><i class="legend-line linear-line"></i> Linear</span><span><i class="legend-line predicted-line"></i> NLS</span></div><div class="chart-area tall-chart" id="analysisChart"></div></div><div class="error-card"><span class="eyebrow">ERROR METRICS</span><h2>Model fit</h2><p>Lower values indicate a closer fit to the same measurements.</p><div class="error-metric"><div><span class="term-label">MAE <button type="button" class="term-info-btn" data-term="mae" aria-label="Explain MAE" aria-expanded="false">?</button></span><small>°C</small></div><div class="bar-compare"><div class="bar-row"><span>Linear</span><div class="bar-track"><i id="analysisLinearMaeBar" style="width:0%"></i></div><b id="analysisLinearMae">—</b></div><div class="bar-row"><span>NLS</span><div class="bar-track"><i class="bar-orange" id="analysisNlsMaeBar" style="width:0%"></i></div><b id="analysisNlsMae">—</b></div></div></div><div class="error-metric"><div><span class="term-label">RMSE <button type="button" class="term-info-btn" data-term="rmse" aria-label="Explain RMSE" aria-expanded="false">?</button></span><small>°C</small></div><div class="bar-compare"><div class="bar-row"><span>Linear</span><div class="bar-track"><i id="analysisLinearRmseBar" style="width:0%"></i></div><b id="analysisLinearRmse">—</b></div><div class="bar-row"><span>NLS</span><div class="bar-track"><i class="bar-orange" id="analysisNlsRmseBar" style="width:0%"></i></div><b id="analysisNlsRmse">—</b></div></div></div><div class="fit-callout"><span>↗</span><p id="analysisFitCallout">Analysis is unavailable until valid experiment data is recorded.</p></div></div></div>
           <div class="footer-note"><span>NOODLE COOLING PREDICTOR</span><span>Model analysis</span></div>
         </section>
 
@@ -251,6 +252,11 @@
   </div>
   <div class="toast" id="toast" role="status"></div>
   <div class="modal-backdrop" id="helpModal"><div class="help-modal"><button class="modal-close" id="closeHelp">×</button><div class="action-icon orange-icon">i</div><h2>About this prototype</h2><p>This prototype includes the Newton cooling prediction engine. User-entered measurements can be fitted with Linear Regression or Nonlinear Least Squares, then displayed in the prediction dashboard. The model is not yet independently validated for noodles.</p><button class="button button-primary" id="gotIt">Got it</button></div></div>
-  <script type="module" src="app.js?v=csv-import-2"></script>
+  <div class="term-bubble" id="termBubble" role="dialog" aria-label="Term explanation" aria-live="polite" hidden>
+    <button type="button" class="term-bubble-close" id="termBubbleClose" aria-label="Hide explanation">×</button>
+    <strong class="term-bubble-title" id="termBubbleTitle"></strong>
+    <p class="term-bubble-text" id="termBubbleText"></p>
+  </div>
+  <script type="module" src="app.js?v=term-bubble-formula-1"></script>
 </body>
 </html>
