@@ -312,9 +312,7 @@ $('#setupForm').addEventListener('submit', e => {
   notify('Kondisi eksperimen tersimpan. Mulai timer untuk mencatat pengukuran.');
 });
 
-$('#csvImportFile').addEventListener('change', async event => {
-  const file = event.target.files?.[0];
-  event.target.value = '';
+async function handleCsvFile(file) {
   state.pendingCsvDatasets = [];
   $('#csvImportPicker').hidden = true;
   $('#csvImportStatus').textContent = '';
@@ -337,6 +335,47 @@ $('#csvImportFile').addEventListener('change', async event => {
     $('#csvImportStatus').textContent = error.message || 'CSV tidak dapat dibaca.';
     $('#csvImportStatus').dataset.error = 'true';
   }
+}
+
+$('#csvImportFile').addEventListener('change', async event => {
+  const file = event.target.files?.[0];
+  event.target.value = '';
+  await handleCsvFile(file);
+});
+
+const csvDropzone = $('#csvDropzone');
+if (csvDropzone) {
+  ['dragenter', 'dragover'].forEach(type => {
+    csvDropzone.addEventListener(type, event => {
+      event.preventDefault();
+      csvDropzone.classList.add('is-dragover');
+    });
+  });
+  ['dragleave', 'dragend', 'drop'].forEach(type => {
+    csvDropzone.addEventListener(type, event => {
+      event.preventDefault();
+      csvDropzone.classList.remove('is-dragover');
+    });
+  });
+  csvDropzone.addEventListener('drop', async event => {
+    const file = event.dataTransfer?.files?.[0];
+    if (file) await handleCsvFile(file);
+  });
+}
+
+$('#downloadSampleCsv')?.addEventListener('click', () => {
+  downloadCSV(
+    'sample-noodle-cooling.csv',
+    ['dataset_id', 'time_min', 'temperature_c', 'initial_temp_c', 'room_temp_c', 'target_temp_c'],
+    [
+      ['sample_noodles', 0, 90, 90, 28, 55],
+      ['sample_noodles', 2, 81.5, 90, 28, 55],
+      ['sample_noodles', 4, 74.2, 90, 28, 55],
+      ['sample_noodles', 6, 68.0, 90, 28, 55],
+      ['sample_noodles', 8, 62.6, 90, 28, 55]
+    ]
+  );
+  notify('Sample CSV template downloaded.');
 });
 
 $('#importCsvDataset').addEventListener('click', () => {
@@ -1243,6 +1282,15 @@ window.addEventListener('resize', () => {
   if (termBubbleState.activeAnchor && !$('#termBubble').hidden) {
     positionTermBubble(termBubbleState.activeAnchor);
   }
+});
+
+$('#csvRequirementsToggle')?.addEventListener('click', () => {
+  const toggle = $('#csvRequirementsToggle');
+  const panel = $('#csvRequirementsPanel');
+  if (!toggle || !panel) return;
+  const open = panel.hidden;
+  panel.hidden = !open;
+  toggle.setAttribute('aria-expanded', String(open));
 });
 
 $('#chartMethod').value = state.dashboardMethod;

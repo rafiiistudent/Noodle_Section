@@ -12,7 +12,7 @@
   <link href="https://fonts.googleapis.com/css2?family=League+Gothic&family=Saira+Condensed:wght@400;500;600;700&family=Permanent+Marker&family=Caveat+Brush&family=Merienda:wght@500&family=Gaegu:wght@700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css?v=black-text-0c0151-1" />
   <link rel="stylesheet" href="home.css?v=responsive-hero-2" />
-  <link rel="stylesheet" href="setup.css?v=term-bubble-fix-3" />
+  <link rel="stylesheet" href="setup.css?v=csv-spec-card-1" />
 </head>
 <body class="home-view">
   <div class="app-shell">
@@ -123,23 +123,51 @@
           </div>
           <div class="setup-workspace-grid">
             <section class="csv-import-card" aria-labelledby="csvImportTitle">
-              <div class="csv-import-copy">
-                <span class="eyebrow">ALREADY HAVE MEASUREMENTS?</span>
-                <h2 id="csvImportTitle">Import from CSV</h2>
-                <details class="csv-requirements">
-                  <summary><span aria-hidden="true">!</span> Required columns</summary>
-                  <p><code>time_min</code>, <code>temperature_c</code>, <code>initial_temp_c</code>, <code>room_temp_c</code>, and <code>target_temp_c</code>. Optional <code>dataset_id</code> lets you choose between datasets in one file. Prediction exports import actual rows only.</p>
-                </details>
-              </div>
-              <div class="csv-import-actions">
-                <label class="button button-secondary csv-import-file-label" for="csvImportFile">Choose CSV file
-                  <input id="csvImportFile" class="csv-import-file-input" type="file" accept=".csv,text/csv"/>
-                </label>
-                <div class="csv-import-picker" id="csvImportPicker" hidden>
-                  <label for="csvDatasetSelect">Dataset in file</label>
-                  <select id="csvDatasetSelect"></select>
-                  <button class="button button-primary" id="importCsvDataset" type="button">Import dataset <span>→</span></button>
+              <div class="csv-import-bar">
+                <div class="csv-import-icon" aria-hidden="true">
+                  <svg viewBox="0 0 80 80" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <path d="M18 40C18 22 30 14 44 16C58 18 66 28 65 43C64 58 53 66 39 65C25 64 18 56 18 40Z" fill="#FADEC1"/>
+                    <path d="M24 23C24 20.8 25.8 19 28 19H46L56 29V57C56 59.2 54.2 61 52 61H28C25.8 61 24 59.2 24 57V23Z" fill="#FFFDF8" stroke="#A85A24" stroke-width="2.2" stroke-linejoin="round"/>
+                    <path d="M46 19V27C46 28.1 46.9 29 48 29H56" fill="#F2BE86" stroke="#A85A24" stroke-width="2.2" stroke-linejoin="round"/>
+                    <rect x="17" y="29" width="24" height="14" rx="4" fill="#A8201A"/>
+                    <text x="29" y="39" text-anchor="middle" fill="#FFFFFF" font-family="DM Sans, sans-serif" font-size="8.5" font-weight="800" letter-spacing="0.4">CSV</text>
+                    <path d="M31 54V47M31 47L27.5 50.5M31 47L34.5 50.5" stroke="#0C0151" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+                    <rect x="40" y="51" width="4" height="7" rx="1" fill="#E86F45"/>
+                    <rect x="46" y="47" width="4" height="11" rx="1" fill="#F5A623"/>
+                    <rect x="52" y="43" width="4" height="15" rx="1" fill="#A8201A"/>
+                    <path d="M58 21C60.5 18 59.5 15 58 13" stroke="#D99A6C" stroke-width="2" stroke-linecap="round"/>
+                    <path d="M64 25C66 22 65.5 19.5 64 17.5" stroke="#E8B892" stroke-width="1.8" stroke-linecap="round"/>
+                  </svg>
                 </div>
+                <div class="csv-import-copy">
+                  <h2 id="csvImportTitle">ALREADY HAVE MEASUREMENTS?</h2>
+                  <p class="csv-import-subtitle">Skip manual entry! Upload your recorded temperature data to jump straight to prediction.</p>
+                  <button type="button" class="csv-requirements-toggle" id="csvRequirementsToggle" aria-expanded="false" aria-controls="csvRequirementsPanel">
+                    <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6.2" stroke="currentColor" stroke-width="1.3"/><path d="M8 7.2v3.7M8 5.1h.01" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+                    View column requirements
+                  </button>
+                </div>
+                <div class="csv-import-divider" aria-hidden="true"></div>
+                <div class="csv-dropzone" id="csvDropzone">
+                  <label class="button csv-import-file-label" for="csvImportFile">
+                    <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 10.5V2.8M8 2.8 5 5.8M8 2.8l3 3M2.8 11.2v1.3a1 1 0 0 0 1 1h8.4a1 1 0 0 0 1-1v-1.3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    <span>Import from CSV</span>
+                    <input id="csvImportFile" class="csv-import-file-input" type="file" accept=".csv,text/csv"/>
+                  </label>
+                  <p class="csv-dropzone-hint">or drag and drop your file here</p>
+                  <button type="button" class="csv-sample-link" id="downloadSampleCsv">
+                    <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 2h5.5L13 5.5V13a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="1.3"/><path d="M9.5 2v3.5H13M5.5 8.5h5M5.5 11h3.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+                    Download sample CSV template
+                  </button>
+                </div>
+              </div>
+              <div class="csv-requirements-panel" id="csvRequirementsPanel" hidden>
+                <p><code>time_min</code>, <code>temperature_c</code>, <code>initial_temp_c</code>, <code>room_temp_c</code>, and <code>target_temp_c</code>. Optional <code>dataset_id</code> lets you choose between datasets in one file. Prediction exports import actual rows only.</p>
+              </div>
+              <div class="csv-import-picker" id="csvImportPicker" hidden>
+                <label for="csvDatasetSelect">Dataset in file</label>
+                <select id="csvDatasetSelect"></select>
+                <button class="button button-primary" id="importCsvDataset" type="button">Import dataset <span>→</span></button>
               </div>
               <p class="csv-import-status" id="csvImportStatus" role="status" aria-live="polite"></p>
             </section>
@@ -257,6 +285,6 @@
     <strong class="term-bubble-title" id="termBubbleTitle"></strong>
     <p class="term-bubble-text" id="termBubbleText"></p>
   </div>
-  <script type="module" src="app.js?v=term-bubble-fix-2"></script>
+  <script type="module" src="app.js?v=csv-spec-card-1"></script>
 </body>
 </html>
