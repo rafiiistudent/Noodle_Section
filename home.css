@@ -20,11 +20,6 @@
   font-display: swap;
 }
 
-.sidebar,
-.topbar {
-  display: none;
-}
-
 .main-area {
   margin-left: 0;
 }
@@ -382,12 +377,12 @@
     display: flex;
     flex-wrap: nowrap;
     justify-content: space-between;
-    gap: clamp(2px, .7vw, 4px);
+    gap: clamp(3px, 1vw, 6px);
     padding-inline: 0;
   }
 
   .noren-banner {
-    --panel-size: clamp(1.5rem, 12vw, 3.25rem);
+    --panel-size: clamp(2.5rem, 15vw, 3.75rem);
     --rod-height: clamp(4px, 1.4vw, 6px);
     --rod-overhang: clamp(3px, 1vw, 5px);
     --strap-gap: 3px;

@@ -15,12 +15,19 @@ import {
   updateSessionMeasurementTemperature
 } from './src/measurementManagement.js';
 import { parseCsvDatasets } from './src/csvDatasetImport.js';
+import { calculateTimerProgress } from './src/timerProgress.js';
+import {
+  buildTargetNotificationContent,
+  shouldTriggerTargetAlarm
+} from './src/targetAlarm.js';
+import { setSessionTargetTemperature } from './src/targetTemperature.js';
+import { parseTimerInput, validateEditedTimerSeconds } from './src/timerEdit.js';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 
 const TAB_STATE_KEY = 'noodleCoolingPredictor.tabState.v1';
-const PAGE_NAMES = ['home', 'setup', 'measurement', 'dashboard', 'analysis', 'about'];
+const PAGE_NAMES = ['home', 'setup', 'measurement', 'dashboard', 'about'];
 
 function readTabState() {
   try {
@@ -60,12 +67,14 @@ function readTabState() {
     const startedAt = restoredSession && Number.isFinite(saved.startedAt) ? saved.startedAt : null;
     return {
       page: PAGE_NAMES.includes(saved.page) ? saved.page : 'home',
-      method: ['nls', 'linear', 'compare'].includes(saved.method) ? saved.method : 'nls',
       session: restoredSession,
       elapsedMs: restoredSession && Number.isFinite(saved.elapsedMs) && saved.elapsedMs >= 0 ? saved.elapsedMs : 0,
       startedAt,
       timerRunning: saved.timerRunning === true && startedAt !== null,
-      dashboardMethod: saved.dashboardMethod === 'linear' ? 'linear' : 'nls'
+      targetAlarmTriggered: saved.targetAlarmTriggered === true,
+      dashboardMethod: ['nls', 'linear', 'compare'].includes(saved.dashboardMethod)
+        ? saved.dashboardMethod
+        : 'compare'
     };
   } catch (error) {
     console.error("Could not restore this tab's saved experiment.", error);
@@ -76,13 +85,13 @@ function readTabState() {
 const savedTabState = readTabState();
 const state = {
   page: savedTabState?.page || 'home',
-  method: savedTabState?.method || 'nls',
   session: savedTabState?.session || null,
   elapsedMs: savedTabState?.elapsedMs || 0,
   startedAt: savedTabState?.startedAt ?? null,
   timerInterval: null,
   timerRunning: savedTabState?.timerRunning || false,
-  dashboardMethod: savedTabState?.dashboardMethod || 'nls',
+  targetAlarmTriggered: savedTabState?.targetAlarmTriggered || false,
+  dashboardMethod: savedTabState?.dashboardMethod || 'compare',
   editingMeasurementTime: null,
   userComparison: null,
   predictedTargetTime: null,
@@ -135,15 +144,223 @@ function notify(message) {
   clearTimeout(notify.timer);
   notify.timer = setTimeout(() => toast.classList.remove('show'), 2600);
 }
+const ALARM_AUDIO_SRC = './assets/audio/fire%20alarm.MP3';
+let targetAlarmAudio = null;
+let targetAlarmAudioUnlocked = false;
+let targetAlarmAudioPlaying = false;
+let activeTargetNotification = null;
+
+function ensureTargetAlarmAudio() {
+  if (typeof Audio === 'undefined') return null;
+  if (!targetAlarmAudio) {
+    targetAlarmAudio = new Audio(ALARM_AUDIO_SRC);
+    targetAlarmAudio.preload = 'auto';
+  }
+  return targetAlarmAudio;
+}
+
+function prepareTargetAlarmAudio() {
+  const audio = ensureTargetAlarmAudio();
+  if (!audio) return;
+  try {
+    if (targetAlarmAudioUnlocked) {
+      renderAlarmPermissionStatus();
+      return;
+    }
+    const previousMuted = audio.muted;
+    audio.muted = true;
+    const playPromise = audio.play();
+    if (playPromise && typeof playPromise.then === 'function') {
+      playPromise.then(() => {
+        audio.pause();
+        audio.currentTime = 0;
+        audio.muted = previousMuted;
+        targetAlarmAudioUnlocked = true;
+        renderAlarmPermissionStatus();
+      }).catch(error => {
+        audio.muted = previousMuted;
+        console.warn('Target alarm audio could not be unlocked yet.', error);
+        renderAlarmPermissionStatus();
+      });
+    } else {
+      audio.pause();
+      audio.currentTime = 0;
+      audio.muted = previousMuted;
+      targetAlarmAudioUnlocked = true;
+      renderAlarmPermissionStatus();
+    }
+  } catch (error) {
+    console.warn('Target alarm audio is unavailable in this browser.', error);
+  }
+}
+
+function startTargetAlarmAudio() {
+  if (targetAlarmAudioPlaying) return;
+  const audio = ensureTargetAlarmAudio();
+  if (!audio) return;
+  try {
+    audio.loop = true;
+    audio.muted = false;
+    audio.currentTime = 0;
+    targetAlarmAudioPlaying = true;
+    const playPromise = audio.play();
+    if (playPromise && typeof playPromise.catch === 'function') {
+      playPromise.catch(error => {
+        targetAlarmAudioPlaying = false;
+        console.warn('Target alarm sound could not be played.', error);
+      });
+    }
+  } catch (error) {
+    targetAlarmAudioPlaying = false;
+    console.warn('Target alarm sound could not be played.', error);
+  }
+}
+
+function stopTargetAlarmAudio() {
+  targetAlarmAudioPlaying = false;
+  if (!targetAlarmAudio) return;
+  try {
+    targetAlarmAudio.pause();
+    targetAlarmAudio.currentTime = 0;
+    targetAlarmAudio.loop = false;
+  } catch (error) {
+    console.warn('Target alarm sound could not be stopped cleanly.', error);
+  }
+}
+
+function closeActiveTargetNotification() {
+  if (activeTargetNotification) {
+    const currentNotification = activeTargetNotification;
+    activeTargetNotification = null;
+    try {
+      currentNotification.close();
+    } catch (_) {}
+  }
+  stopTargetAlarmAudio();
+}
+
+function renderAlarmPermissionStatus() {
+  const bar = $('#alarmPermissionBar');
+  const status = $('#alarmPermissionStatus');
+  const button = $('#enableAlarmButton');
+  if (!bar || !status || !button) return;
+
+  if (!('Notification' in window)) {
+    bar.dataset.state = 'unsupported';
+    status.textContent = 'This browser does not support system notifications.';
+    button.hidden = true;
+    return;
+  }
+
+  const permission = Notification.permission;
+  if (permission === 'denied') {
+    bar.dataset.state = 'denied';
+    status.textContent = 'Browser notification permission is blocked. Enable notifications in your browser site settings to receive target alerts.';
+    button.hidden = true;
+    return;
+  }
+
+  if (permission === 'granted') {
+    if (targetAlarmAudioUnlocked) {
+      bar.dataset.state = 'ready';
+      status.textContent = 'System notifications and alarm sound are active.';
+      button.hidden = true;
+    } else {
+      bar.dataset.state = 'needs-audio';
+      status.textContent = 'Notifications are allowed. Click to activate alarm sound for this tab.';
+      button.textContent = 'Activate alarm sound';
+      button.hidden = false;
+    }
+    return;
+  }
+
+  bar.dataset.state = 'default';
+  status.textContent = state.targetAlarmTriggered
+    ? 'Target time arrived, but browser notification permission is not enabled. Enable notifications to receive system alerts.'
+    : 'System notifications and alarm sound are not enabled yet.';
+  button.textContent = 'Enable notifications & alarm';
+  button.hidden = false;
+}
+
+function requestNotificationAndAlarmActivation() {
+  prepareTargetAlarmAudio();
+  if (!('Notification' in window)) {
+    renderAlarmPermissionStatus();
+    return;
+  }
+  if (Notification.permission === 'default') {
+    Notification.requestPermission()
+      .then(() => {
+        renderAlarmPermissionStatus();
+      })
+      .catch(error => {
+        console.warn('Notification permission request failed.', error);
+        renderAlarmPermissionStatus();
+      });
+    return;
+  }
+  renderAlarmPermissionStatus();
+}
+
+function triggerTargetAlarm() {
+  if (state.targetAlarmTriggered) return;
+  state.targetAlarmTriggered = true;
+  saveTabState();
+
+  if (!state.session || !Number.isFinite(state.predictedTargetTime)) return;
+  if (!('Notification' in window) || Notification.permission !== 'granted') {
+    renderAlarmPermissionStatus();
+    return;
+  }
+
+  const { title, body } = buildTargetNotificationContent({
+    predictedTargetTimeMinutes: state.predictedTargetTime,
+    formattedTimeText: fmtMinutes(state.predictedTargetTime),
+    formattedTargetTemp: formatObservationTemperature(state.session.targetTemp)
+  });
+
+  closeActiveTargetNotification();
+
+  try {
+    const notification = new Notification(title, {
+      body,
+      requireInteraction: true
+    });
+    activeTargetNotification = notification;
+    notification.addEventListener('close', () => {
+      if (activeTargetNotification === notification) {
+        activeTargetNotification = null;
+      }
+      stopTargetAlarmAudio();
+    });
+    notification.addEventListener('click', () => {
+      window.focus();
+      notification.close();
+    });
+    notification.addEventListener('error', error => {
+      console.warn('System notification failed to display.', error);
+      if (activeTargetNotification === notification) {
+        activeTargetNotification = null;
+      }
+      stopTargetAlarmAudio();
+      renderAlarmPermissionStatus();
+    });
+    startTargetAlarmAudio();
+  } catch (error) {
+    console.warn('System notification could not be created.', error);
+    stopTargetAlarmAudio();
+    renderAlarmPermissionStatus();
+  }
+}
 function saveTabState() {
   try {
     sessionStorage.setItem(TAB_STATE_KEY, JSON.stringify({
       page: state.page,
-      method: state.method,
       session: state.session,
       elapsedMs: state.elapsedMs,
       startedAt: state.startedAt,
       timerRunning: state.timerRunning,
+      targetAlarmTriggered: state.targetAlarmTriggered,
       dashboardMethod: state.dashboardMethod
     }));
   } catch (error) {
@@ -178,7 +395,6 @@ function runSetupEntryAnimation() {
     form.classList.remove('is-locked');
     aside.classList.add('is-revealed');
     $('#experimentName').focus({ preventScroll: true });
-    autoShowTermBubbleForPage('setup');
   };
 
   if (prefersReducedMotion) {
@@ -211,37 +427,32 @@ function navigate(page) {
     $('#setupForm').removeAttribute('aria-busy');
     $('#setupForm').classList.remove('is-locked');
   }
+  if (page !== 'measurement' && timerEditState.active) {
+    cancelTimerEdit();
+  }
   hideTermBubble();
   state.page = page;
   saveTabState();
   document.body.classList.toggle('home-view', page === 'home');
   $$('.page').forEach(p => p.classList.toggle('active', p === target));
   updateProgressStepper(page);
-  $$('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.page === page));
   $$('.site-nav [data-page]').forEach(button => {
     const active = button.dataset.page === page;
     button.classList.toggle('is-active', active);
     button.classList.toggle('active', active);
     button.setAttribute('aria-pressed', String(active));
   });
-  const names = {home:'Home',setup:'New experiment',measurement:'Measurement',dashboard:'Prediction',analysis:'Model analysis',about:'About project'};
-  $('#pageCrumb').textContent = names[page] || page;
-  $('#sidebar').classList.remove('open');
   window.scrollTo({ top: 0, behavior: 'smooth' });
   if (page === 'setup') {
     runSetupEntryAnimation();
-    window.setTimeout(() => {
-      if (state.page === 'setup') autoShowTermBubbleForPage('setup');
-    }, 1050);
   }
-  if (page === 'measurement' && state.session) updateMeasurementPage();
+  if (page === 'measurement') {
+    if (state.session) updateMeasurementPage();
+    window.setTimeout(() => autoShowTermBubbleForPage('measurement'), 220);
+  }
   if (page === 'dashboard') {
     renderDashboard();
     window.setTimeout(() => autoShowTermBubbleForPage('dashboard'), 220);
-  }
-  if (page === 'analysis') {
-    renderAnalysisChart();
-    window.setTimeout(() => autoShowTermBubbleForPage('analysis'), 220);
   }
 }
 function updateProgressStepper(page) {
@@ -262,20 +473,13 @@ function updateProgressStepper(page) {
 }
 $$('[data-page]').forEach(button => button.addEventListener('click', () => navigate(button.dataset.page)));
 $$('[data-go]').forEach(button => button.addEventListener('click', () => navigate(button.dataset.go)));
-$('#mobileMenu').addEventListener('click', () => $('#sidebar').classList.toggle('open'));
-$('#helpButton').addEventListener('click', () => $('#helpModal').classList.add('open'));
-$('#closeHelp').addEventListener('click', () => $('#helpModal').classList.remove('open'));
-$('#gotIt').addEventListener('click', () => $('#helpModal').classList.remove('open'));
-$('#helpModal').addEventListener('click', e => { if (e.target.id === 'helpModal') $('#helpModal').classList.remove('open'); });
 
 function setupValues() {
-  const method = $('input[name="method"]:checked')?.value || 'nls';
   return {
     name: $('#experimentName').value.trim(),
     initialTemp: Number($('#initialTemp').value),
     roomTemp: Number($('#roomTemp').value),
-    targetTemp: Number($('#targetTemp').value),
-    method
+    targetTemp: Number($('#targetTemp').value)
   };
 }
 $('#setupForm').addEventListener('submit', e => {
@@ -288,8 +492,8 @@ $('#setupForm').addEventListener('submit', e => {
   if (v.initialTemp <= v.roomTemp) { error.textContent = 'Suhu awal harus lebih tinggi daripada suhu ruangan.'; return; }
   if (v.targetTemp <= v.roomTemp || v.targetTemp >= v.initialTemp) { error.textContent = 'Suhu target harus berada di antara suhu ruangan dan suhu awal.'; return; }
   stopTimer();
-  state.method = v.method;
-  state.dashboardMethod = v.method === 'linear' ? 'linear' : 'nls';
+  closeTimerEditor();
+  state.dashboardMethod = 'compare';
   $('#chartMethod').value = state.dashboardMethod;
   const initialObservation = {
     time: 0,
@@ -306,6 +510,8 @@ $('#setupForm').addEventListener('submit', e => {
   state.elapsedMs = 0;
   state.timerRunning = false;
   state.startedAt = null;
+  closeActiveTargetNotification();
+  state.targetAlarmTriggered = false;
   saveTabState();
   updateMeasurementPage();
   navigate('measurement');
@@ -390,9 +596,9 @@ $('#importCsvDataset').addEventListener('click', () => {
   }
 
   stopTimer();
-  state.method = 'nls';
-  state.dashboardMethod = 'nls';
-  $('#chartMethod').value = 'nls';
+  closeTimerEditor();
+  state.dashboardMethod = 'compare';
+  $('#chartMethod').value = 'compare';
   const rawMeasurements = dataset.rawMeasurements.map(point => ({ ...point }));
   const fittingMeasurements = rawMeasurements.slice(1);
   state.session = {
@@ -400,7 +606,6 @@ $('#importCsvDataset').addEventListener('click', () => {
     initialTemp: dataset.initialTemp,
     roomTemp: dataset.roomTemp,
     targetTemp: dataset.targetTemp,
-    method: 'nls',
     measurements: fittingMeasurements,
     fittingMeasurements,
     rawMeasurements,
@@ -410,6 +615,8 @@ $('#importCsvDataset').addEventListener('click', () => {
   state.elapsedMs = rawMeasurements.at(-1).time * 60_000;
   state.timerRunning = false;
   state.startedAt = null;
+  closeActiveTargetNotification();
+  state.targetAlarmTriggered = false;
   state.pendingCsvDatasets = [];
   $('#csvImportPicker').hidden = true;
   $('#csvImportStatus').textContent = '';
@@ -425,27 +632,136 @@ function elapsedSeconds() {
   }
   return state.elapsedMs / 1000;
 }
+function activeTimerProgressConfig(sec) {
+  return {
+    elapsedSeconds: sec,
+    predictedTargetMinutes: state.predictedTargetTime,
+    actualTargetMinutes: state.actualTargetTime
+  };
+}
+const timerEditState = {
+  active: false,
+  wasRunning: false,
+  previousElapsedMs: 0
+};
+
+function closeTimerEditor() {
+  timerEditState.active = false;
+  timerEditState.wasRunning = false;
+  const form = $('#timerEditForm');
+  const input = $('#timerEditInput');
+  const error = $('#timerEditError');
+  const display = $('#timerDisplay');
+  if (form) form.hidden = true;
+  if (input) input.removeAttribute('aria-invalid');
+  if (error) error.textContent = '';
+  if (display) display.setAttribute('aria-expanded', 'false');
+}
+
+function openTimerEditor() {
+  if (!state.session || timerEditState.active) return;
+  const form = $('#timerEditForm');
+  const input = $('#timerEditInput');
+  const error = $('#timerEditError');
+  const display = $('#timerDisplay');
+  if (!form || !input || !display) return;
+
+  const currentSec = elapsedSeconds();
+  timerEditState.active = true;
+  timerEditState.wasRunning = state.timerRunning;
+  timerEditState.previousElapsedMs = currentSec * 1000;
+
+  if (state.timerRunning) {
+    state.elapsedMs = currentSec * 1000;
+    state.timerRunning = false;
+    state.startedAt = null;
+    stopTimerInterval();
+    saveTabState();
+  }
+
+  input.value = fmtClock(currentSec);
+  input.removeAttribute('aria-invalid');
+  if (error) error.textContent = '';
+  form.hidden = false;
+  display.setAttribute('aria-expanded', 'true');
+  paintTimer();
+  input.focus();
+  input.select();
+}
+
+function cancelTimerEdit() {
+  if (!timerEditState.active) return;
+  const shouldResume = timerEditState.wasRunning;
+  const previousMs = timerEditState.previousElapsedMs;
+  closeTimerEditor();
+  state.elapsedMs = previousMs;
+  if (shouldResume) {
+    prepareTargetAlarmAudio();
+    state.startedAt = Date.now();
+    state.timerRunning = true;
+    state.timerInterval = setInterval(tickTimer, 250);
+  }
+  saveTabState();
+  paintTimer();
+  if (state.session) updateUserCountdown();
+}
+
 function paintTimer() {
   const sec = elapsedSeconds();
-  $('#timerDisplay').textContent = fmtClock(sec);
-  $('#recordedTime').textContent = fmtClock(sec).slice(3);
-  $('#timerCard')?.classList.toggle('is-started', sec > 0);
-  const progress = Math.min(100, (sec / 1200) * 100);
-  $('#timerProgress').style.width = `${progress}%`;
+  if (!timerEditState.active) {
+    $('#timerDisplay').textContent = fmtClock(sec);
+    $('#recordedTime').textContent = fmtClock(sec).slice(3);
+  }
+  $('#timerCard')?.classList.toggle('is-started', sec > 0 || timerEditState.active);
+  const progressInfo = calculateTimerProgress(activeTimerProgressConfig(sec));
+  $('#timerProgress').style.width = `${progressInfo.percent}%`;
+  const progressBar = $('#timerProgressBar');
+  const progressMeta = $('.timer-progress-meta');
+  if (progressBar) {
+    progressBar.classList.toggle('is-target-reached', progressInfo.targetReached);
+    progressBar.classList.toggle('is-over-scale', progressInfo.overScale);
+    progressBar.setAttribute('aria-valuenow', String(Math.round(progressInfo.percent)));
+    progressBar.setAttribute('aria-valuetext', `${progressInfo.label}, ${progressInfo.displayPercent}%`);
+  }
+  if (progressMeta) {
+    progressMeta.classList.toggle('is-target-reached', progressInfo.targetReached);
+    progressMeta.classList.toggle('is-over-scale', progressInfo.overScale);
+  }
+  const progressLabel = $('#timerProgressLabel');
+  const progressPercent = $('#timerProgressPercent');
+  if (progressLabel) progressLabel.textContent = progressInfo.label;
+  if (progressPercent) progressPercent.textContent = `${progressInfo.displayPercent}%`;
   $('#timerStart').innerHTML = state.timerRunning ? 'Pause timer <span>Ⅱ</span>' : (sec > 0 ? 'Resume timer <span>▶</span>' : 'Start timer <span>▶</span>');
-  $('#timerStateText').textContent = state.timerRunning ? 'Timer is running' : 'Timer paused';
+  $('#timerStateText').textContent = timerEditState.active
+    ? 'Editing timer'
+    : (state.timerRunning ? 'Timer is running' : 'Timer paused');
   $('#timerStateDot').style.background = state.timerRunning ? '#7bb88b' : '#d6a36d';
   $('#timerReset').disabled = sec === 0 && !state.timerRunning;
+  if (
+    !timerEditState.active &&
+    state.session &&
+    state.session.source !== 'csv' &&
+    shouldTriggerTargetAlarm({
+      elapsedSeconds: sec,
+      targetTimeMinutes: state.predictedTargetTime,
+      actualTargetTimeMinutes: state.actualTargetTime,
+      alreadyTriggered: state.targetAlarmTriggered
+    })
+  ) {
+    triggerTargetAlarm();
+  }
   if (state.page === 'dashboard' && state.session) updateUserCountdown();
 }
 function tickTimer() { paintTimer(); }
 function startTimer() {
+  if (timerEditState.active) return;
   if (state.timerRunning) {
     state.elapsedMs = elapsedSeconds() * 1000;
     state.timerRunning = false;
     state.startedAt = null;
     stopTimerInterval();
   } else {
+    prepareTargetAlarmAudio();
     state.startedAt = Date.now();
     state.timerRunning = true;
     state.timerInterval = setInterval(tickTimer, 250);
@@ -455,13 +771,79 @@ function startTimer() {
 }
 function stopTimerInterval() { if (state.timerInterval) clearInterval(state.timerInterval); state.timerInterval = null; }
 function stopTimer() { stopTimerInterval(); state.timerRunning = false; state.startedAt = null; }
+$('#timerDisplay')?.addEventListener('click', () => {
+  openTimerEditor();
+});
+$('#timerEditForm')?.addEventListener('submit', event => {
+  event.preventDefault();
+  if (!state.session) return;
+  const input = $('#timerEditInput');
+  const error = $('#timerEditError');
+  input.removeAttribute('aria-invalid');
+  error.textContent = '';
+
+  const parsedSeconds = parseTimerInput(input.value);
+  if (parsedSeconds === null) {
+    error.textContent = 'Gunakan format waktu HH:MM:SS yang valid (00–99 jam, 00–59 menit/detik).';
+    input.setAttribute('aria-invalid', 'true');
+    input.focus();
+    return;
+  }
+
+  const lastMeasurementMinutes = sessionRawMeasurements().at(-1)?.time ?? 0;
+  const validation = validateEditedTimerSeconds({
+    editedSeconds: parsedSeconds,
+    lastMeasurementMinutes
+  });
+  if (!validation.valid) {
+    error.textContent = validation.message;
+    input.setAttribute('aria-invalid', 'true');
+    input.focus();
+    return;
+  }
+
+  const shouldResume = timerEditState.wasRunning;
+  closeTimerEditor();
+  state.elapsedMs = parsedSeconds * 1000;
+  if (
+    state.actualTargetTime === null &&
+    Number.isFinite(state.predictedTargetTime) &&
+    parsedSeconds < state.predictedTargetTime * 60
+  ) {
+    closeActiveTargetNotification();
+    state.targetAlarmTriggered = false;
+  }
+  if (shouldResume) {
+    prepareTargetAlarmAudio();
+    state.startedAt = Date.now();
+    state.timerRunning = true;
+    state.timerInterval = setInterval(tickTimer, 250);
+  }
+  saveTabState();
+  paintTimer();
+  updateUserCountdown();
+  notify('Waktu stopwatch diperbarui.');
+});
+$('#timerEditCancel')?.addEventListener('click', () => {
+  cancelTimerEdit();
+});
+$('#timerEditInput')?.addEventListener('keydown', event => {
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    cancelTimerEdit();
+  }
+});
 $('#timerStart').addEventListener('click', () => {
   if (!state.session) { navigate('setup'); notify('Atur kondisi eksperimen terlebih dahulu.'); return; }
   startTimer();
 });
 $('#timerReset').addEventListener('click', () => {
   if (!confirm('Reset timer dan hapus semua pembacaan pada sesi ini?')) return;
-  stopTimer(); state.elapsedMs = 0;
+  stopTimer();
+  closeTimerEditor();
+  state.elapsedMs = 0;
+  closeActiveTargetNotification();
+  state.targetAlarmTriggered = false;
   if (state.session) {
     state.session.measurements = [];
     state.session.fittingMeasurements = [];
@@ -561,17 +943,10 @@ $('#clearMeasurements').addEventListener('click', () => {
   state.session.measurements = [];
   state.session.fittingMeasurements = [];
   state.session.rawMeasurements = sessionRawMeasurements(state.session).slice(0, 1);
+  closeActiveTargetNotification();
+  state.targetAlarmTriggered = false;
   saveTabState();
   updateMeasurementPage();
-});
-$('#goPrediction').addEventListener('click', () => {
-  if (!state.session || sessionFittingMeasurements(state.session).length < 3) return;
-  state.userComparison = null;
-  state.predictedTargetTime = null;
-  state.actualTargetTime = null;
-  state.dashboardMethod = state.session.method === 'linear' ? 'linear' : 'nls';
-  $('#chartMethod').value = state.dashboardMethod;
-  navigate('dashboard');
 });
 function updateMeasurementPage() {
   if (!state.session) return;
@@ -581,7 +956,7 @@ function updateMeasurementPage() {
   $('#measurementName').textContent = state.session.name;
   $('#measurementInitial').textContent = `${formatNumber(state.session.initialTemp,1)}°C`;
   $('#measurementRoom').textContent = `${formatNumber(state.session.roomTemp,1)}°C`;
-  $('#measurementTarget').textContent = `${formatNumber(state.session.targetTemp,1)}°C`;
+  $('#measurementTarget').textContent = `${formatObservationTemperature(state.session.targetTemp)}°C`;
   const actualTarget = findActualTargetObservation(rawMeasurements, session.targetTemp);
   const forecastMeasurements = selectForecastMeasurements(
     fittingMeasurements,
@@ -594,6 +969,9 @@ function updateMeasurementPage() {
   state.dashboardModel = null;
   state.predictedTargetTime = null;
   state.actualTargetTime = actualTarget?.time ?? null;
+  if (state.actualTargetTime !== null) {
+    closeActiveTargetNotification();
+  }
   state.predictionTimeError = null;
   state.targetStatus = actualTarget ? 'target_observed_reached' : 'prediction_unavailable';
   if (forecastMeasurements.length < 3) {
@@ -658,13 +1036,54 @@ function updateMeasurementPage() {
   const pct = Math.min(100, count/3*100);
   $('#measurementProgress').style.width = `${pct}%`;
   $('#requirementProgress').style.width = `${pct}%`;
-  $('#goPrediction').disabled = count < 3;
+  renderAlarmPermissionStatus();
   paintTimer();
 }
 
+$('#editTargetButton').addEventListener('click', () => {
+  if (!state.session) return;
+  const form = $('#targetTemperatureForm');
+  $('#targetTemperatureInput').value = String(state.session.targetTemp);
+  $('#targetTemperatureInput').removeAttribute('aria-invalid');
+  $('#targetTemperatureError').textContent = '';
+  form.hidden = false;
+  $('#editTargetButton').setAttribute('aria-expanded', 'true');
+  $('#targetTemperatureInput').focus();
+});
+$('#cancelTargetEdit').addEventListener('click', () => {
+  $('#targetTemperatureForm').hidden = true;
+  $('#editTargetButton').setAttribute('aria-expanded', 'false');
+  $('#targetTemperatureInput').removeAttribute('aria-invalid');
+  $('#targetTemperatureError').textContent = '';
+});
+$('#targetTemperatureForm').addEventListener('submit', event => {
+  event.preventDefault();
+  const input = $('#targetTemperatureInput');
+  const error = $('#targetTemperatureError');
+  input.removeAttribute('aria-invalid');
+  error.textContent = '';
+  try {
+    setSessionTargetTemperature(state.session, input.value);
+  } catch (validationError) {
+    error.textContent = validationError.message;
+    input.setAttribute('aria-invalid', 'true');
+    input.focus();
+    return;
+  }
+  closeActiveTargetNotification();
+  state.targetAlarmTriggered = false;
+  $('#targetTemperatureForm').hidden = true;
+  $('#editTargetButton').setAttribute('aria-expanded', 'false');
+  saveTabState();
+  updateMeasurementPage();
+  notify('Target temperature updated. Existing measurements were preserved.');
+});
+
 function makeChart(container, config) {
-  const { actual = [], series = [], target = null, xMax = 120, yMin = 25, yMax = 105, height = 236 } = config;
-  const width = 720, left = 50, right = 18, top = 16, bottom = 32;
+  const { actual = [], series = [], target = null, xMax = 120, yMin = 25, yMax = 105, height: requestedHeight } = config;
+  const width = Math.round(container.clientWidth || 720);
+  const height = requestedHeight ?? Math.round(container.clientHeight || 236);
+  const left = 50, right = 18, top = 16, bottom = 32;
   const plotW = width-left-right, plotH = height-top-bottom;
   const safeXMax = Math.max(1, xMax);
   const x = t => left + (t/safeXMax)*plotW;
@@ -700,8 +1119,17 @@ function modelSeries(k, tMax, step, initialTemp, roomTemp) {
   data.push({time:end,temperature:roomTemp+(initialTemp-roomTemp)*Math.exp(-k*end)});
   return data;
 }
+function selectedChartMode() {
+  const mode = $('#chartMethod').value;
+  return ['compare', 'nls', 'linear'].includes(mode) ? mode : 'compare';
+}
 function selectedUserMethod() {
-  return $('#chartMethod').value === 'linear' ? 'linear' : 'nls';
+  return selectedChartMode() === 'linear' ? 'linear' : 'nls';
+}
+function setChartLegendMode(mode) {
+  $$('[data-legend]').forEach(item => {
+    item.hidden = mode !== 'compare' && item.dataset.legend !== mode;
+  });
 }
 function clearUserPrediction(message, session = null) {
   state.userComparison = null;
@@ -717,18 +1145,18 @@ function clearUserPrediction(message, session = null) {
     : 'No active experiment is available for prediction.';
   $('#dashboardNotice').textContent = `Model belum dapat dihitung: ${message}`;
   $('#dismissNotice').parentElement.style.display = 'flex';
+  clearErrorMetrics();
+  setChartLegendMode('compare');
   $('#chartMethod').disabled = true;
   $('#downloadChart').disabled = true;
   $('#dashK').textContent = '—';
   $('#dashMethod').textContent = '—';
-  $('#dashTarget').innerHTML = session ? `${formatNumber(session.targetTemp,1)}<span>°C</span>` : '—';
+  $('#dashTarget').innerHTML = session ? `${formatObservationTemperature(session.targetTemp)}<span>°C</span>` : '—';
   $('#dashTotalTime').textContent = '—';
   $('#dashRemaining').textContent = '—';
   $('#dashRemainingContext').textContent = 'Live estimate unavailable';
-  $('#dashMAE').textContent = '—';
-  $('#dashRMSE').textContent = '—';
   $('#dashboardEquation').textContent = 'Prediction unavailable';
-  $('#targetHeading').textContent = session ? `${formatNumber(session.targetTemp,1)}°C` : '—';
+  $('#targetHeading').textContent = session ? `${formatObservationTemperature(session.targetTemp)}°C` : '—';
   $('#targetArrival').textContent = '—';
   $('#actualTargetTime').textContent = state.actualTargetTime === null
     ? 'Not observed'
@@ -739,7 +1167,7 @@ function clearUserPrediction(message, session = null) {
     : `Observed at t = ${formatNumber(state.actualTargetTime,2)} min`;
   const latest = sessionRawMeasurements(session).at(-1);
   $('#thermoCurrent').textContent = latest ? `${formatNumber(latest.temperature,1)}°C latest` : '—';
-  $('#thermoTarget').textContent = session ? `${formatNumber(session.targetTemp,1)}°C target` : '—';
+  $('#thermoTarget').textContent = session ? `${formatObservationTemperature(session.targetTemp)}°C target` : '—';
   $('#thermoFill').style.width = '0%';
   $('#dashboardChart').innerHTML = `<div class="chart-placeholder"><strong>Prediction is unavailable</strong><span>${message}</span></div>`;
 }
@@ -755,6 +1183,9 @@ function renderUserDashboard() {
   const fittingMeasurements = sessionFittingMeasurements(session);
   const actualTarget = findActualTargetObservation(rawMeasurements, session.targetTemp);
   state.actualTargetTime = actualTarget?.time ?? null;
+  if (state.actualTargetTime !== null) {
+    closeActiveTargetNotification();
+  }
   const forecastMeasurements = selectForecastMeasurements(fittingMeasurements, state.actualTargetTime);
   const config = {
     initialTemp: session.initialTemp,
@@ -763,35 +1194,45 @@ function renderUserDashboard() {
   };
   try {
     state.userComparison = compareEstimators(config);
+    const mode = selectedChartMode();
     const method = selectedUserMethod();
     const result = state.userComparison[method];
-    const model = createCoolingModel({ ...config, method });
+    const linearModel = createCoolingModel({ ...config, method: 'linear' });
+    const nlsModel = createCoolingModel({ ...config, method: 'nls' });
+    const model = method === 'linear' ? linearModel : nlsModel;
+    const modelLinearTime = linearModel.calculateTargetTime(session.targetTemp);
+    const modelNlsTime = nlsModel.calculateTargetTime(session.targetTemp);
     state.predictedTargetTime = model.calculateTargetTime(session.targetTemp);
     state.predictionTimeError = actualTarget
       ? state.predictedTargetTime - actualTarget.time
       : null;
     state.dashboardModel = model;
+    renderErrorMetrics(state.userComparison);
 
     $('#dashboardSubtitle').textContent = `${session.name} · ${rawMeasurements.length} raw, ${forecastMeasurements.length} observations used for this forecast.`;
-    $('#dashboardNotice').textContent = actualTarget
+    const targetFitNotice = actualTarget
       ? `Forecast uses eligible observations strictly before the first actual target crossing at t = ${formatNumber(actualTarget.time,2)} min. Later observations remain visible but are excluded from this forecast fit.`
       : 'Prediction uses eligible observations recorded so far. It is an estimate, not general validation for all noodles or containers.';
+    const modeNotice = mode === 'compare'
+      ? 'Both fitted curves are shown; KPI, Target Tracker, and CSV export use NLS as the reference method.'
+      : `${method === 'linear' ? 'Linear Regression' : 'NLS'} supplies the displayed curve, KPI, Target Tracker, and CSV export.`;
+    $('#dashboardNotice').textContent = `${targetFitNotice} ${modeNotice}`;
     $('#dismissNotice').parentElement.style.display = 'flex';
     $('#dashK').textContent = result.coolingConstant.toFixed(6);
-    $('#dashMethod').textContent = method === 'nls' ? 'NLS METHOD' : 'LINEAR METHOD';
-    $('#dashTarget').innerHTML = `${formatNumber(session.targetTemp,1)}<span>°C</span>`;
+    $('#dashMethod').textContent = mode === 'compare'
+      ? 'NLS · COMPARE'
+      : method === 'nls' ? 'NLS METHOD' : 'LINEAR METHOD';
+    $('#dashTarget').innerHTML = `${formatObservationTemperature(session.targetTemp)}<span>°C</span>`;
     $('#dashTotalTime').innerHTML = `${formatNumber(state.predictedTargetTime,2)}<span>min</span>`;
-    $('#dashMAE').innerHTML = `${formatNumber(result.mae,3)} <small>°C</small>`;
-    $('#dashRMSE').innerHTML = `${formatNumber(result.rmse,3)} <small>°C</small>`;
     $('#dashboardEquation').innerHTML = `T(t) = ${formatNumber(session.roomTemp,2)} + ${formatNumber(session.initialTemp-session.roomTemp,2)}e<sup>−${result.coolingConstant.toFixed(6)}t</sup>`;
-    $('#targetHeading').textContent = `${formatNumber(session.targetTemp,1)}°C`;
+    $('#targetHeading').textContent = `${formatObservationTemperature(session.targetTemp)}°C`;
     $('#targetArrival').textContent = `${formatNumber(state.predictedTargetTime,2)} min`;
     $('#chartMethod').disabled = false;
     $('#downloadChart').disabled = false;
 
     const latest = rawMeasurements.at(-1);
     $('#thermoCurrent').textContent = `${formatNumber(latest.temperature,1)}°C latest`;
-    $('#thermoTarget').textContent = `${formatNumber(session.targetTemp,1)}°C target`;
+    $('#thermoTarget').textContent = `${formatObservationTemperature(session.targetTemp)}°C target`;
     const targetProgress = calculateTargetProgress({
       initialTemp: session.initialTemp,
       targetTemp: session.targetTemp,
@@ -802,12 +1243,25 @@ function renderUserDashboard() {
     const actual = rawMeasurements;
     const currentTime = Math.max(elapsedSeconds() / 60, latest.time);
     const latestTime = latest.time;
-    const xMax = Math.max(10, latestTime * 1.05, state.predictedTargetTime * 1.12, currentTime * 1.05);
+    const chartTargetTime = mode === 'compare'
+      ? Math.max(modelLinearTime, modelNlsTime)
+      : method === 'linear' ? modelLinearTime : modelNlsTime;
+    const xMax = Math.max(10, latestTime * 1.05, chartTargetTime * 1.12, currentTime * 1.05);
     const yPadding = Math.max(3, (session.initialTemp-session.roomTemp)*0.06);
-    const series = [{
-      data: modelSeries(result.coolingConstant, xMax, Math.max(0.25,xMax/100), session.initialTemp, session.roomTemp),
-      color: method === 'nls' ? '#668aab' : '#9d9c89'
-    }];
+    const chartStep = Math.max(0.25, xMax / 100);
+    const linearSeries = {
+      data: modelSeries(state.userComparison.linear.coolingConstant, xMax, chartStep, session.initialTemp, session.roomTemp),
+      color: '#9d9c89',
+      dash: true
+    };
+    const nlsSeries = {
+      data: modelSeries(state.userComparison.nls.coolingConstant, xMax, chartStep, session.initialTemp, session.roomTemp),
+      color: '#668aab'
+    };
+    const series = mode === 'compare'
+      ? [linearSeries, nlsSeries]
+      : mode === 'linear' ? [linearSeries] : [nlsSeries];
+    setChartLegendMode(mode);
     makeChart($('#dashboardChart'), {
       actual,
       series,
@@ -864,6 +1318,7 @@ function updateUserCountdown() {
     : `${state.predictionTimeError > 0 ? '+' : ''}${formatNumber(state.predictionTimeError,2)} min (${state.predictionTimeError < 0 ? 'early' : state.predictionTimeError > 0 ? 'late' : 'on time'})`;
 }
 function renderDashboard() {
+  $('#chartMethod').value = state.dashboardMethod;
   if (state.session) {
     renderUserDashboard();
     return;
@@ -871,7 +1326,7 @@ function renderDashboard() {
   clearUserPrediction('Atur eksperimen dan catat minimal tiga pengukuran terlebih dahulu.');
 }
 $('#chartMethod').addEventListener('change', () => {
-  state.dashboardMethod = selectedUserMethod();
+  state.dashboardMethod = selectedChartMode();
   saveTabState();
   renderDashboard();
 });
@@ -963,96 +1418,45 @@ $('#downloadChart').addEventListener('click', () => {
   }
   notify('Buat eksperimen dan catat minimal tiga pengukuran sebelum mengunduh prediksi.');
 });
-function setAnalysisMetric(id, value) {
+function setErrorMetricText(id, value) {
   const node = document.getElementById(id);
   if (node) node.textContent = value;
 }
-function clearAnalysisResults(message, session = null) {
+function clearErrorMetrics() {
   [
     'analysisLinearK', 'analysisNlsK',
     'analysisLinearMae', 'analysisNlsMae',
     'analysisLinearRmse', 'analysisNlsRmse'
-  ].forEach(id => setAnalysisMetric(id, '—'));
+  ].forEach(id => setErrorMetricText(id, '—'));
   ['analysisLinearMaeBar', 'analysisNlsMaeBar', 'analysisLinearRmseBar', 'analysisNlsRmseBar']
-    .forEach(id => { document.getElementById(id).style.width = '0%'; });
-  setAnalysisMetric('analysisRecommended', 'ANALYSIS UNAVAILABLE');
-  setAnalysisMetric('analysisFitCallout', 'Analysis is unavailable until valid experiment data is recorded.');
-  $('#analysisNotice').textContent = 'Analysis is available after you create an experiment and record enough measurements.';
-  $('#analysisSubtitle').textContent = session
-    ? `Analysis unavailable for ${session.name} · ${message}`
-    : `Analysis unavailable · ${message}`;
-  $('#analysisChart').innerHTML = `<div class="chart-placeholder"><strong>Analysis unavailable</strong><span>${message}</span></div>`;
+    .forEach(id => {
+      const bar = document.getElementById(id);
+      if (bar) bar.style.width = '0%';
+    });
+  setErrorMetricText('analysisRecommended', 'ANALYSIS UNAVAILABLE');
+  setErrorMetricText('analysisFitCallout', 'Analysis is unavailable until valid experiment data is recorded.');
 }
-function renderAnalysisChart() {
-  const session = state.session;
-  if (!session) {
-    clearAnalysisResults('Create an experiment and record at least three measurements.');
-    return;
-  }
+function renderErrorMetrics(comparison) {
+  setErrorMetricText('analysisLinearK', comparison.linear.coolingConstant.toFixed(6));
+  setErrorMetricText('analysisNlsK', comparison.nls.coolingConstant.toFixed(6));
+  setErrorMetricText('analysisLinearMae', comparison.linear.mae.toFixed(3));
+  setErrorMetricText('analysisNlsMae', comparison.nls.mae.toFixed(3));
+  setErrorMetricText('analysisLinearRmse', comparison.linear.rmse.toFixed(3));
+  setErrorMetricText('analysisNlsRmse', comparison.nls.rmse.toFixed(3));
 
-  const rawMeasurements = sessionRawMeasurements(session);
-  const actualTarget = findActualTargetObservation(rawMeasurements, session.targetTemp);
-  const forecastMeasurements = selectForecastMeasurements(
-    sessionFittingMeasurements(session),
-    actualTarget?.time ?? null
-  );
-  const initialTemp = session.initialTemp;
-  const roomTemp = session.roomTemp;
-  const config = {
-    initialTemp,
-    roomTemp,
-    measurements: forecastMeasurements
-  };
-  let comparison;
-  try {
-    comparison = compareEstimators(config);
-  } catch (error) {
-    clearAnalysisResults(error.message, session);
-    return;
-  }
-
-  const actual = rawMeasurements;
-  const target = session.targetTemp;
-  const lastTime = actual.at(-1).time;
-  const xMax = Math.max(lastTime * 1.1, 10);
-  const padding = Math.max(3, (initialTemp-roomTemp)*0.06);
-  const yMin = Math.max(0, roomTemp-padding);
-  const yMax = initialTemp+padding;
-  $('#analysisSubtitle').textContent = `Compare both estimation methods using ${forecastMeasurements.length} eligible readings from ${session.name}.`;
-  $('#analysisNotice').textContent = actualTarget
-    ? `Both estimators use eligible observations strictly before the first actual target crossing at t = ${formatNumber(actualTarget.time,2)} min. Later observations are shown for context and excluded from this forecast fit.`
-    : 'Both estimators use the same currently eligible observations. Metrics are in-sample fit measures, not independent predictive accuracy.';
-
-  setAnalysisMetric('analysisLinearK', comparison.linear.coolingConstant.toFixed(6));
-  setAnalysisMetric('analysisNlsK', comparison.nls.coolingConstant.toFixed(6));
-  setAnalysisMetric('analysisLinearMae', comparison.linear.mae.toFixed(3));
-  setAnalysisMetric('analysisNlsMae', comparison.nls.mae.toFixed(3));
-  setAnalysisMetric('analysisLinearRmse', comparison.linear.rmse.toFixed(3));
-  setAnalysisMetric('analysisNlsRmse', comparison.nls.rmse.toFixed(3));
   const preferred = comparison.nls.mae <= comparison.linear.mae ? 'NLS' : 'Linear Regression';
-  setAnalysisMetric('analysisRecommended', `${preferred.toUpperCase()} LOWER MAE`);
-  setAnalysisMetric('analysisFitCallout', `${preferred} has the lower in-sample MAE for this experiment. This does not establish better performance on a new experiment.`);
+  setErrorMetricText('analysisRecommended', `${preferred.toUpperCase()} LOWER MAE`);
+  setErrorMetricText(
+    'analysisFitCallout',
+    `${preferred} has the lower in-sample MAE for this experiment. These fit metrics do not guarantee performance on a new experiment.`
+  );
 
   const maxMae = Math.max(comparison.linear.mae, comparison.nls.mae, 0.000001);
   const maxRmse = Math.max(comparison.linear.rmse, comparison.nls.rmse, 0.000001);
-  $('#analysisLinearMaeBar').style.width = `${comparison.linear.mae/maxMae*100}%`;
-  $('#analysisNlsMaeBar').style.width = `${comparison.nls.mae/maxMae*100}%`;
-  $('#analysisLinearRmseBar').style.width = `${comparison.linear.rmse/maxRmse*100}%`;
-  $('#analysisNlsRmseBar').style.width = `${comparison.nls.rmse/maxRmse*100}%`;
-
-  const step = Math.max(0.25, xMax/100);
-  makeChart($('#analysisChart'), {
-    actual,
-    series:[
-      {data:modelSeries(comparison.linear.coolingConstant,xMax,step,initialTemp,roomTemp),color:'#9d9c89',dash:true},
-      {data:modelSeries(comparison.nls.coolingConstant,xMax,step,initialTemp,roomTemp),color:'#668aab'}
-    ],
-    target,
-    xMax,
-    yMin,
-    yMax,
-    height:290
-  });
+  document.getElementById('analysisLinearMaeBar').style.width = `${comparison.linear.mae / maxMae * 100}%`;
+  document.getElementById('analysisNlsMaeBar').style.width = `${comparison.nls.mae / maxMae * 100}%`;
+  document.getElementById('analysisLinearRmseBar').style.width = `${comparison.linear.rmse / maxRmse * 100}%`;
+  document.getElementById('analysisNlsRmseBar').style.width = `${comparison.nls.rmse / maxRmse * 100}%`;
 }
 function downloadCSV(filename, headers, rows) {
   const escapeCell = value => {
@@ -1082,6 +1486,21 @@ const TERM_EXPLANATIONS = {
   rmse: {
     title: 'RMSE',
     formulaHtml: 'RMSE = √((1 / n) Σ (T<sub>i</sub> − T&#770;<sub>i</sub>)²)'
+  },
+  measurementError: {
+    title: '',
+    formulaHtml: `
+      <div class="error-bubble-header">
+        <span class="error-bubble-formula">e<sub>i</sub> = T<sub>i</sub> − T&#770;<sub>i</sub></span>
+        <span class="error-bubble-sep" aria-hidden="true"></span>
+        <span class="error-bubble-subtitle">Actual − Predicted Temp.</span>
+      </div>
+      <div class="error-bubble-legend">
+        <div class="error-bubble-row"><span class="error-pill error-pill--pos">+</span><span class="error-bubble-desc"><strong>Actual hotter</strong> — model predicted too cold</span></div>
+        <div class="error-bubble-row"><span class="error-pill error-pill--neg">−</span><span class="error-bubble-desc"><strong>Actual cooler</strong> — model predicted too warm</span></div>
+        <div class="error-bubble-row"><span class="error-pill error-pill--zero">0 / —</span><span class="error-bubble-desc"><strong>0°C exact match;</strong> — at t = 0 or &lt; 3 pre-target fit points</span></div>
+      </div>
+    `
   }
 };
 
@@ -1108,22 +1527,17 @@ function positionTermBubble(anchor) {
   const tailOffsetX = bubbleW * 0.03;
   const tailOffsetY = bubbleH * 0.988;
 
-  const isMethodCard = anchor.classList && anchor.classList.contains('method-option');
-  const accuracyRow = anchor.closest && anchor.closest('.accuracy-row');
   const errorMetric = anchor.closest && anchor.closest('.error-metric');
+  const errorKCompare = anchor.closest && anchor.closest('.error-k-compare');
   let targetX = rect.right + window.scrollX + 4;
   let targetY = rect.top + window.scrollY - 2;
 
-  if (isMethodCard) {
-    targetX = rect.right + window.scrollX + 2;
-    targetY = rect.top + window.scrollY + 14;
-  } else if (accuracyRow) {
-    // Point cleanly at the right edge of the MAE/RMSE row so it never covers "Calibration error"
-    const rowRect = accuracyRow.getBoundingClientRect();
+  if (errorMetric) {
+    const rowRect = errorMetric.getBoundingClientRect();
     targetX = rowRect.right + window.scrollX + 4;
-    targetY = rowRect.top + window.scrollY + 10;
-  } else if (errorMetric) {
-    targetX = rect.right + window.scrollX + 6;
+    targetY = rowRect.top + window.scrollY + 12;
+  } else if (errorKCompare) {
+    targetX = rect.right + window.scrollX + 4;
     targetY = rect.top + window.scrollY + 4;
   }
 
@@ -1133,15 +1547,17 @@ function positionTermBubble(anchor) {
   // Keep cleanly inside the viewport horizontally
   const minLeft = margin;
   const maxLeft = Math.max(minLeft, vw - bubbleW - margin);
+  const isHorizontallyClamped = left < minLeft || left > maxLeft;
   if (left > maxLeft) left = maxLeft;
   if (left < minLeft) left = minLeft;
 
-  // If clamped left over a narrow card on Prediction, lift above the card heading so nothing is covered
-  if (accuracyRow && left < rect.right + window.scrollX - 10) {
-    const cardRect = accuracyRow.closest('.accuracy-card')?.getBoundingClientRect();
+  if (errorMetric && left < rect.right + window.scrollX - 10) {
+    const cardRect = errorMetric.closest('.error-card')?.getBoundingClientRect();
     if (cardRect) {
       top = cardRect.top + window.scrollY - bubbleH - 4;
     }
+  } else if (errorKCompare && isHorizontallyClamped) {
+    top = errorKCompare.getBoundingClientRect().top + window.scrollY - bubbleH - 4;
   }
 
   // Keep cleanly inside the document vertically (below header area when possible)
@@ -1180,10 +1596,13 @@ function showTermBubble(term, anchor) {
   const triggerBtn = anchor.matches('.term-info-btn') ? anchor : anchor.querySelector('.term-info-btn');
   if (triggerBtn) triggerBtn.setAttribute('aria-expanded', 'true');
 
-  $('#termBubbleTitle').textContent = entry.title;
+  const titleEl = $('#termBubbleTitle');
+  titleEl.textContent = entry.title;
+  titleEl.hidden = !entry.title;
   $('#termBubbleText').innerHTML = entry.formulaHtml;
   bubble.hidden = false;
   bubble.classList.toggle('is-compact', term === 'mae' || term === 'rmse');
+  bubble.classList.toggle('is-error-guide', term === 'measurementError');
   bubble.style.animation = 'none';
   void bubble.offsetWidth;
   bubble.style.animation = '';
@@ -1203,13 +1622,9 @@ function autoShowTermBubbleForPage(page) {
   const pageEl = $(`#page-${page}`);
   if (!pageEl || !pageEl.classList.contains('active')) return;
 
-  if (page === 'setup') {
-    const checked = $('input[name="method"]:checked', pageEl);
-    const value = checked?.value;
-    if (value === 'nls' || value === 'linear') {
-      const card = checked.closest('.method-option');
-      if (card) showTermBubble(value, card);
-    }
+  if (page === 'measurement') {
+    const errorBtn = $('.term-info-btn[data-term="measurementError"]', pageEl);
+    if (errorBtn) showTermBubble('measurementError', errorBtn);
     return;
   }
 
@@ -1219,10 +1634,6 @@ function autoShowTermBubbleForPage(page) {
     return;
   }
 
-  if (page === 'analysis') {
-    const linearBtn = $('.term-info-btn[data-term="linear"]', pageEl);
-    if (linearBtn) showTermBubble('linear', linearBtn);
-  }
 }
 
 $$('.term-info-btn').forEach(button => {
@@ -1230,24 +1641,12 @@ $$('.term-info-btn').forEach(button => {
     event.preventDefault();
     event.stopPropagation();
     const term = button.dataset.term;
-    const anchor = button.closest('.method-option') || button;
+    const anchor = button;
     const isSame = termBubbleState.activeTerm === term && termBubbleState.activeAnchor === anchor && !$('#termBubble').hidden;
     if (isSame) {
       hideTermBubble(true);
     } else {
       showTermBubble(term, anchor);
-    }
-  });
-});
-
-$$('#page-setup input[name="method"]').forEach(radio => {
-  radio.addEventListener('change', () => {
-    if (state.page !== 'setup') return;
-    if (radio.value === 'nls' || radio.value === 'linear') {
-      const card = radio.closest('.method-option');
-      if (card) showTermBubble(radio.value, card);
-    } else {
-      hideTermBubble(false);
     }
   });
 });
@@ -1262,10 +1661,7 @@ document.addEventListener('click', event => {
   if (!bubble || bubble.hidden) return;
   if (
     bubble.contains(event.target) ||
-    event.target.closest('.term-info-btn') ||
-    event.target.closest('#page-setup .method-option') ||
-    event.target.closest('#page-setup input') ||
-    event.target.closest('#page-setup label')
+    event.target.closest('.term-info-btn')
   ) {
     return;
   }
@@ -1278,7 +1674,12 @@ document.addEventListener('keydown', event => {
   }
 });
 
+let chartResizeTimer = null;
 window.addEventListener('resize', () => {
+  if (state.page === 'dashboard' && state.session) {
+    window.clearTimeout(chartResizeTimer);
+    chartResizeTimer = window.setTimeout(renderDashboard, 80);
+  }
   if (termBubbleState.activeAnchor && !$('#termBubble').hidden) {
     positionTermBubble(termBubbleState.activeAnchor);
   }
@@ -1303,5 +1704,20 @@ if (homeVideo) {
     homeVideo.controls = true;
   });
 }
+$('#enableAlarmButton')?.addEventListener('click', () => {
+  requestNotificationAndAlarmActivation();
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && state.session) {
+    paintTimer();
+  }
+});
+
+window.addEventListener('pageshow', () => {
+  renderAlarmPermissionStatus();
+  paintTimer();
+});
+renderAlarmPermissionStatus();
 if (state.page !== 'home') navigate(state.page);
 else paintTimer();
